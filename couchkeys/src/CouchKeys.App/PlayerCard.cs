@@ -11,10 +11,10 @@ internal sealed class PlayerCard : Border
     private readonly PadPicture _pad;
     private readonly TextBlock _title, _keyboard, _status;
     private readonly Control _actions;
-    private readonly Button _mouse;
+    private readonly Button _mouse, _only, _remove;
     private readonly IBrush _accent;
 
-    public PlayerCard(int number, Action edit, Action toggleMouse, Action remove)
+    public PlayerCard(int number, Action edit, Action toggleMouse, Action toggleControllerOnly, Action remove)
     {
         _accent = Look.Players[number - 1];
         _pad = new PadPicture(_accent) { MaxHeight = 170, Margin = new Thickness(0, 10), HorizontalAlignment = HorizontalAlignment.Center };
@@ -24,23 +24,28 @@ internal sealed class PlayerCard : Border
         _keyboard.TextTrimming = TextTrimming.CharacterEllipsis;
         _status = Look.Label("", 14, Look.Muted);
         _mouse = Look.Button("", toggleMouse);
+        _only = Look.Button("", toggleControllerOnly);
+        _remove = Look.Button("Remove player", remove);
+        _remove.VerticalAlignment = VerticalAlignment.Top;
         _actions = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8,
-            Children = { Look.Button("Change keys", edit), _mouse, Look.Button("Remove player", remove) },
+            Children = { Look.Button("Change keys", edit), _mouse, _only },
         };
 
         CornerRadius = new CornerRadius(14);
         Padding = new Thickness(22, 18);
         BorderThickness = new Thickness(2);
         var text = new StackPanel { Spacing = 3, Children = { _title, _keyboard, _status } };
-        DockPanel.SetDock(text, Dock.Top);
+        DockPanel.SetDock(_remove, Dock.Right);
+        var top = new DockPanel { Children = { _remove, text } };
+        DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(_actions, Dock.Bottom);
-        Child = new DockPanel { Children = { text, _actions, _pad } };
+        Child = new DockPanel { Children = { top, _actions, _pad } };
     }
 
     /// <param name="next">This is the slot the next keyboard will take.</param>
-    public void Show(PlayerView? player, bool next)
+    public void Show(PlayerView? player, bool next, ControllerOnlyState only)
     {
         var joined = player is not null;
         Background = joined || next ? Look.Card : Brushes.Transparent;
@@ -48,7 +53,12 @@ internal sealed class PlayerCard : Border
         _pad.State = player?.State ?? default;
         _pad.Opacity = player is { Connected: true } ? 1 : 0.35;
         _pad.IsVisible = joined || next;
-        _actions.IsVisible = joined;
+        _actions.IsVisible = _remove.IsVisible = joined;
+        _only.IsVisible = only != ControllerOnlyState.Unavailable;
+        _only.Content = only == ControllerOnlyState.On ? "Give back" : "Controller-only";
+        ToolTip.SetTip(_only, only == ControllerOnlyState.On
+            ? "Make this a normal keyboard again, so it can type."
+            : "Hide this keyboard from Windows, so games see only its controller. It can't type until you give it back.");
         _keyboard.IsVisible = joined;
         _keyboard.Text = player?.Mouse is { } mouse ? $"{player.Keyboard.Name}  +  {mouse.Name}" : player?.Keyboard.Name;
         _mouse.Content = player?.Mouse is null ? "Add mouse" : "Remove mouse";
@@ -56,6 +66,7 @@ internal sealed class PlayerCard : Border
         _title.Foreground = joined || next ? _accent : Look.Muted;
         _status.Text = player switch
         {
+            { Connected: true } p when only == ControllerOnlyState.On => $"{p.Layout.Name} layout. Controller-only: it can't type.",
             { Connected: false } => "Keyboard is asleep or off. Press a key to wake it.",
             { } p => $"{p.Layout.Name} layout",
             null => next ? "Press any key on a keyboard to join." : "Open",

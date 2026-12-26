@@ -231,6 +231,36 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public void Usb_reports_become_the_same_keys_as_windows_gives()
+    {
+        var usb = new BootKeyboard();
+        Assert.Equal([(Keys.W, true)], usb.Read([0, 0, 0x1A, 0, 0, 0, 0, 0]));
+        Assert.Equal([(Keys.LeftShift, true), (Keys.Up, true)], usb.Read([2, 0, 0x1A, 0x52, 0, 0, 0, 0]));
+        Assert.Empty(usb.Read([2, 0, 1, 1, 1, 1, 1, 1])); // too many keys: keep what is held
+        Assert.Empty(usb.Read([2, 0, 0x52, 0x1A, 0, 0, 0, 0])); // order means nothing
+        Assert.Equal([(Keys.W, false)], usb.Read([2, 0, 0x52, 0, 0, 0, 0, 0]));
+        Assert.Equal(2, usb.Read(new byte[8]).Count);
+        Assert.Empty(usb.Read([0, 0, 0xFF, 0, 0, 0, 0, 0]));
+        Assert.Empty(usb.Read([1]));
+    }
+
+    [Fact]
+    public void Every_named_key_exists_on_usb_keyboards()
+    {
+        var sent = Enumerable.Range(4, 0x62).SelectMany(u => new BootKeyboard().Read([0, 0, (byte)u, 0, 0, 0, 0, 0]))
+            .Concat(new BootKeyboard().Read([0xFF, 0, 0, 0, 0, 0, 0, 0])).Select(k => k.Key).ToHashSet();
+        var named = Enumerable.Range(1, 0x1FF).Where(k => !Keys.Name(k).StartsWith("Key "));
+        Assert.Empty(named.Except(sent));
+        // Letters and digits, checked by name against the USB standard's order.
+        string Of(int first, int count) => string.Concat(Enumerable.Range(first, count)
+            .Select(u => Keys.Name(new BootKeyboard().Read([0, 0, (byte)u, 0, 0, 0, 0, 0])[0].Key)));
+        Assert.Equal("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", Of(4, 36));
+        Assert.Equal("F1F2F3F4F5F6F7F8F9F10F11F12", Of(0x3A, 12));
+        Assert.Equal("→←↓↑", Of(0x4F, 4));
+        Assert.Equal("Num 1Num 2Num 3Num 4Num 5Num 6Num 7Num 8Num 9Num 0Num .", Of(0x59, 11));
+    }
+
+    [Fact]
     public void Presets_cover_every_control()
     {
         // Racing gives its triggers to W and S, so it is included here too.

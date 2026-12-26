@@ -29,11 +29,14 @@ the keys that games usually give the keyboard player, which helps when one playe
 
 ## Good to know
 
-- **One player's keys also move another player?** The game is reading the normal key presses too. Set it to
-  borderless or windowed, then click **Hide keys from game**. An invisible window catches the keys and clicks while
-  the controllers keep working. Esc stops it, and so does switching windows with Alt+Tab.
-- Hiding keys only works in games that accept controllers while in the background. If yours pauses or ignores them,
-  choose controller-only input in the game, clear its keyboard controls, or use **Change keys** to pick keys it doesn't use.
+- **One player's keys also move another player?** The game is reading the normal key presses too. Two ways to stop it:
+  - **Controller-only** (USB keyboards, any game): takes that keyboard away from Windows, so it exists only as a controller.
+    It can't type until you click **Give back**, even after CouchKeys is closed or the PC restarts. Do this for every player
+    except the one the game treats as the keyboard player, and always keep one normal keyboard.
+  - **Hide keys from game** (any keyboard, some games): set the game to borderless or windowed first. An invisible window
+    catches keys and clicks. Esc or Alt+Tab stops it. The game must accept controllers while in the background.
+- **Getting a keyboard back by hand:** Device Manager > Universal Serial Bus devices > right-click the keyboard (often
+  "WinUsb Device") > Uninstall device, then unplug it and plug it back in.
 - There is no keyboard filter driver on purpose. The usual one (Interception) can leave a PC without a working keyboard
   after Bluetooth reconnects, and Windows 11 is phasing out the way it is signed.
 - Four players at most; that is the limit of Xbox controllers on Windows.
@@ -48,6 +51,7 @@ the keys that games usually give the keyboard player, which helps when one playe
 | --- | --- |
 | `src/CouchKeys.Core` | Players, layouts, key and mouse mapping. No Windows code. |
 | `src/CouchKeys.App/Windows` | Raw Input (which device sent what), ViGEmBus (virtual Xbox 360 pads), driver setup |
+| `src/CouchKeys.App/Windows/DriverSwap.cs`, `TakenKeyboards.cs` | Controller-only: switches one USB keyboard to Microsoft's WinUSB driver and reads it directly |
 | `src/CouchKeys.App` | The Avalonia window |
 
 ViGEmBus is retired but still the standard driver for this. It sits behind `IPadFactory`, so it can be replaced.

@@ -18,6 +18,7 @@ public static class Program
             Console.Error.WriteLine("CouchKeys needs Windows 10 or 11.");
             return 1;
         }
+        if (args is [DriverSwap.TakeArgument or DriverSwap.GiveBackArgument, var usb]) return DriverSwap.Run(args[0], usb);
         // A second copy would give every keyboard a second controller.
         using var single = new Mutex(true, "CouchKeys.SingleInstance", out var first);
         return first ? BuildAvaloniaApp().StartWithClassicDesktopLifetime(args) : 0;
@@ -51,9 +52,10 @@ public sealed class CouchKeysApp : Application
         var pads = new ViGEmPads();
         var session = new Session(pads, new ProfileStore(settings));
         var listener = new InputListener(session);
+        var taken = new TakenKeyboards(session, listener);
         var popups = new ShortcutPopups();
 
-        var window = new MainWindow(session, ViGEmPads.DriverInstalled(), DriverSetup.Install);
+        var window = new MainWindow(session, ViGEmPads.DriverInstalled(), DriverSetup.Install, taken);
         window.Activated += (_, _) => listener.MayJoin = window.DriverReady;
         window.Deactivated += (_, _) => listener.MayJoin = false;
         window.DriverBecameReady += () => listener.MayJoin = window.IsActive;
@@ -61,6 +63,7 @@ public sealed class CouchKeysApp : Application
         desktop.MainWindow = window;
         desktop.Exit += (_, _) =>
         {
+            taken.Dispose();
             listener.Dispose();
             session.Dispose();
             pads.Dispose();

@@ -15,17 +15,20 @@ public sealed class MainWindow : Window
     private readonly Func<Task> _installDriver;
     private readonly PlayerCard[] _cards;
     private readonly KeyEditor _editor;
+    private readonly IControllerOnly? _controllerOnly;
     private readonly Border _banner;
     private readonly TextBlock _bannerText = Look.Label("", 15, Look.Room, FontWeight.SemiBold);
     private readonly Button _install, _pause, _hide;
     private int _refreshQueued;
     private string? _setupProblem;
-    private bool _installing;
+    private string? _keyboardProblem;
+    private bool _installing, _switching;
 
-    public MainWindow(Session session, bool driverReady, Func<Task> installDriver)
+    public MainWindow(Session session, bool driverReady, Func<Task> installDriver, IControllerOnly? controllerOnly = null)
     {
         _session = session;
         _installDriver = installDriver;
+        _controllerOnly = controllerOnly;
         DriverReady = driverReady;
 
         Title = "CouchKeys";
@@ -59,7 +62,8 @@ public sealed class MainWindow : Window
         for (var i = 0; i < _cards.Length; i++)
         {
             var index = i;
-            _cards[i] = new PlayerCard(i + 1, () => Edit(index), () => ToggleMouse(index + 1), () => _session.Remove(index + 1));
+            _cards[i] = new PlayerCard(i + 1, () => Edit(index), () => ToggleMouse(index + 1),
+                async () => await ToggleControllerOnly(index), () => _session.Remove(index + 1));
             Grid.SetColumn(_cards[i], i % 2);
             Grid.SetRow(_cards[i], i / 2);
             grid.Children.Add(_cards[i]);
@@ -70,7 +74,7 @@ public sealed class MainWindow : Window
         grid.Children.Add(_editor);
 
         var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. If one player's keys also move another player, " +
-            "set the game to borderless or windowed, come back here and click Hide keys from game.", 13, Look.Muted);
+            "click Controller-only on their card. No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
         Control[] rows = [header, _banner, grid, tip];
@@ -85,7 +89,12 @@ public sealed class MainWindow : Window
         AddHandler(KeyDownEvent, Swallow, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, Swallow, RoutingStrategies.Tunnel);
         _session.Changed += QueueRefresh;
-        Closed += (_, _) => _session.Changed -= QueueRefresh;
+        if (_controllerOnly is not null) _controllerOnly.Changed += QueueRefresh;
+        Closed += (_, _) =>
+        {
+            _session.Changed -= QueueRefresh;
+            if (_controllerOnly is not null) _controllerOnly.Changed -= QueueRefresh;
+        };
         Refresh();
     }
 
@@ -99,6 +108,19 @@ public sealed class MainWindow : Window
     private void Edit(int index)
     {
         if (_session.Players[index] is { } player) _editor.Open(player);
+    }
+
+    private async Task ToggleControllerOnly(int index)
+    {
+        if (_controllerOnly is null || _session.Players[index] is not { } player || _switching) return;
+        var on = _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On;
+        _switching = true;
+        _keyboardProblem = null;
+        Refresh();
+        try { await _controllerOnly.Set(player.Keyboard.Id, on); }
+        catch (Exception e) { _keyboardProblem = e.Message; }
+        _switching = false;
+        Refresh();
     }
 
     private void HideKeys()
@@ -157,7 +179,9 @@ public sealed class MainWindow : Window
     {
         var players = _session.Players;
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
-        for (var i = 0; i < _cards.Length; i++) _cards[i].Show(players[i], i == next);
+        for (var i = 0; i < _cards.Length; i++) _cards[i].Show(players[i], i == next,
+            players[i] is { } player && _controllerOnly is not null
+                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable);
         _editor.Refresh(players);
 
         var paused = _session.Paused;
@@ -168,6 +192,8 @@ public sealed class MainWindow : Window
         _install.IsVisible = !DriverReady && !_installing;
         _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
             : _setupProblem ?? (!DriverReady ? "One-time setup: CouchKeys needs a free driver that adds virtual Xbox controllers."
+            : _switching ? "Switching that keyboard. Windows will ask for permission."
+            : _keyboardProblem is not null ? _keyboardProblem
             : _session.Error is { } error ? $"Something went wrong: {error}"
             : paused ? "Controllers are paused. Keyboards and mice work normally." : null);
         _banner.IsVisible = _bannerText.Text is not null;

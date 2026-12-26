@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -17,6 +18,8 @@ public sealed class InputListener : IDisposable
     private readonly Thread _thread;
     private readonly TaskCompletionSource _started = new();
     private readonly Dictionary<nint, (InputDevice Device, bool IsMouse)> _devices = [];
+    private readonly ConcurrentDictionary<string, string> _usb = []; // keyboards that can be taken, by id
+    private readonly ConcurrentDictionary<string, bool> _typed = [];
     // Native code holds these, so they must not be collected.
     private readonly WndProc _wndProc;
     private readonly HookProc _hookProc;
@@ -40,6 +43,12 @@ public sealed class InputListener : IDisposable
 
     /// <summary>Swallow the Windows key while playing, so it can't throw everyone out of the game.</summary>
     public volatile bool BlockWindowsKey = true;
+
+    /// <summary>The USB interface of a connected keyboard that can be taken from Windows, or null.</summary>
+    public string? UsbInstanceOf(string keyboardId) => _usb.GetValueOrDefault(keyboardId);
+
+    /// <summary>True when a different connected keyboard has been used, so taking this one leaves one that types.</summary>
+    public bool AnotherKeyboardTypes(string keyboardId) => _typed.Keys.Any(id => id != keyboardId);
 
     public void Dispose()
     {
@@ -118,6 +127,7 @@ public sealed class InputListener : IDisposable
         {
             if (DeviceInfo.Describe(handleId, isMouse) is not { } found) return;
             _devices[handleId] = known = (found, isMouse);
+            if (!isMouse) NoteUsb(handleId, found);
         }
         if (isMouse) OnMouse(known.Device, input.Data.Mouse);
         else OnKeyboard(known.Device, input.Data.Keyboard);
@@ -125,8 +135,9 @@ public sealed class InputListener : IDisposable
 
     private void OnKeyboard(InputDevice device, RAWKEYBOARD input)
     {
-        if (ScanCodes.Decode(input.MakeCode, input.Flags, input.VKey) is { } key)
-            _session.Key(device, key, (input.Flags & RI_KEY_BREAK) == 0, MayJoin);
+        if (ScanCodes.Decode(input.MakeCode, input.Flags, input.VKey) is not { } key) return;
+        _typed[device.Id] = true;
+        _session.Key(device, key, (input.Flags & RI_KEY_BREAK) == 0, MayJoin);
     }
 
     private void OnMouse(InputDevice device, RAWMOUSE input)
@@ -147,7 +158,14 @@ public sealed class InputListener : IDisposable
         var isMouse = type == RIM_TYPEMOUSE;
         if (DeviceInfo.Describe(handle, isMouse) is not { } device) return;
         _devices[handle] = (device, isMouse);
-        if (!isMouse) _session.KeyboardFound(device.Id);
+        if (isMouse) return;
+        NoteUsb(handle, device);
+        _session.KeyboardFound(device.Id);
+    }
+
+    private void NoteUsb(nint handle, InputDevice keyboard)
+    {
+        if (DeviceInfo.UsbKeyboardBehind(handle) is { } usb) _usb[keyboard.Id] = usb;
     }
 
     private void OnRemoval(nint handle)
@@ -155,7 +173,12 @@ public sealed class InputListener : IDisposable
         // One keyboard can expose several devices; it is gone when the last one is.
         if (!_devices.Remove(handle, out var gone) || _devices.ContainsValue(gone)) return;
         if (gone.IsMouse) _session.MouseLost(gone.Device.Id);
-        else _session.KeyboardLost(gone.Device.Id);
+        else
+        {
+            _usb.TryRemove(gone.Device.Id, out _);
+            _typed.TryRemove(gone.Device.Id, out _);
+            _session.KeyboardLost(gone.Device.Id);
+        }
     }
 
     private void Tick()

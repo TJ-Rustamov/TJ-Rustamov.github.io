@@ -24,9 +24,24 @@ public sealed class WindowTests
     private static readonly InputDevice Red = new("red", "Logitech K380"), Blue = new("blue", "Keychron K3");
     private readonly Session _session = new(new FakePads(), new FakeStore());
 
-    private MainWindow Open(bool driver = true, Func<Task>? install = null)
+    private sealed class FakeControllerOnly : IControllerOnly
     {
-        var window = new MainWindow(_session, driver, install ?? (() => Task.CompletedTask));
+        public ControllerOnlyState State = ControllerOnlyState.Off;
+        public string? Problem;
+        public event Action? Changed;
+        public ControllerOnlyState StateOf(string id) => id == "red" ? State : ControllerOnlyState.Unavailable;
+        public Task Set(string id, bool on)
+        {
+            if (Problem is not null) throw new InvalidOperationException(Problem);
+            State = on ? ControllerOnlyState.On : ControllerOnlyState.Off;
+            Changed?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
+    private MainWindow Open(bool driver = true, Func<Task>? install = null, IControllerOnly? only = null)
+    {
+        var window = new MainWindow(_session, driver, install ?? (() => Task.CompletedTask), only);
         window.Show();
         return window;
     }
@@ -123,6 +138,25 @@ public sealed class WindowTests
         window.MouseDown(new Point(500, 660), MouseButton.Left);
         window.MouseUp(new Point(500, 660), MouseButton.Left);
         Assert.Equal([Keys.L, Keys.MouseLeft], _session.Players[0]!.Layout.KeysFor(PadControl.B).Order());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_usb_keyboard_can_become_controller_only_and_be_given_back()
+    {
+        var only = new FakeControllerOnly { Problem = "Press a key on another keyboard first." };
+        var window = Open(only: only);
+        Tap(Blue, Keys.Space);
+        Assert.DoesNotContain("Controller-only", Texts(window)); // Bluetooth
+        Tap(Red, Keys.Space);
+        Click(window, "Controller-only");
+        Assert.Contains("Press a key on another keyboard first.", Texts(window));
+        only.Problem = null;
+        Click(window, "Controller-only");
+        Assert.Contains("Standard layout. Controller-only: it can't type.", Texts(window));
+        Shot(window, "8-only");
+        Click(window, "Give back");
+        Assert.Contains("Controller-only", Texts(window));
         window.Close();
     }
 
