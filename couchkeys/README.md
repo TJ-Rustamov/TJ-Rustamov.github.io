@@ -24,7 +24,8 @@ stays plugged in and the player carries on when it wakes.
 | L3 / R3 | Left Shift / V | Middle click (R3) |
 | Start / Back / Xbox | Enter / Backspace / Home | |
 
-**Change keys** has two more layouts (arrow keys, racing) and lets you change any key.
+**Change keys** has more layouts (arrow keys, racing, second player) and lets you change any key. **Second player** avoids
+the keys that games usually give the keyboard player, which helps when one player's keys also move player 1.
 
 ## Good to know
 

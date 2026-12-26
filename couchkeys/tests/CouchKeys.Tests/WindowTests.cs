@@ -94,6 +94,8 @@ public sealed class WindowTests
         Shot(window, "3-editing");
         Tap(Red, Keys.Z);
         Assert.Equal([Keys.Z], _session.Players[0]!.Layout.KeysFor(PadControl.B));
+        Click(window, "Second player");
+        Shot(window, "7-second");
         Click(window, "Racing");
         Assert.Equal("Racing", _session.Players[0]!.Layout.Name);
         Click(window, "Done");

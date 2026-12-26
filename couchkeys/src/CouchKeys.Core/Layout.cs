@@ -76,5 +76,26 @@ public sealed class Layout
             [Keys.Q] = PadControl.LeftDown, [Keys.E] = PadControl.LeftUp,
         }));
 
-    public static IReadOnlyList<Layout> Presets { get; } = [Standard, Arrows, Racing];
+    /// <summary>
+    /// For a player whose normal key presses also reach the game. It avoids the keys that games usually
+    /// give the keyboard player, so those presses do nothing there: I J K L steers, the left hand has the rest.
+    /// </summary>
+    public static Layout SecondPlayer { get; } = new("Second player", new Dictionary<int, PadControl>
+    {
+        [Keys.I] = PadControl.LeftUp, [Keys.K] = PadControl.LeftDown,
+        [Keys.J] = PadControl.LeftLeft, [Keys.L] = PadControl.LeftRight,
+        [Keys.T] = PadControl.RT, [Keys.G] = PadControl.LT,
+        [Keys.F] = PadControl.A, [Keys.R] = PadControl.B, [Keys.V] = PadControl.X, [Keys.B] = PadControl.Y,
+        [Keys.Digit5] = PadControl.LB, [Keys.Digit6] = PadControl.RB,
+        [Keys.P] = PadControl.RightUp, [Keys.Semicolon] = PadControl.RightDown,
+        [Keys.O] = PadControl.RightLeft, [Keys.LeftBracket] = PadControl.RightRight,
+        [Keys.Digit7] = PadControl.DpadUp, [Keys.Digit8] = PadControl.DpadDown,
+        [Keys.Digit9] = PadControl.DpadLeft, [Keys.Digit0] = PadControl.DpadRight,
+        [Keys.N] = PadControl.LeftClick, [Keys.M] = PadControl.RightClick,
+        [Keys.Y] = PadControl.Start, [Keys.H] = PadControl.Back, [Keys.EqualsSign] = PadControl.Guide,
+        [Keys.MouseLeft] = PadControl.RT, [Keys.MouseRight] = PadControl.LT, [Keys.MouseMiddle] = PadControl.RightClick,
+        [Keys.MouseBack] = PadControl.LB, [Keys.MouseForward] = PadControl.RB,
+    });
+
+    public static IReadOnlyList<Layout> Presets { get; } = [Standard, Arrows, Racing, SecondPlayer];
 }

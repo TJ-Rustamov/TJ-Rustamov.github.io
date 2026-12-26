@@ -221,6 +221,16 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public void The_second_player_layout_avoids_the_usual_keyboard_player_keys()
+    {
+        int[] usual = [Keys.W, Keys.A, Keys.S, Keys.D, Keys.Q, Keys.E, Keys.Up, Keys.Down, Keys.Left, Keys.Right,
+            Keys.Space, Keys.Enter, Keys.Esc, Keys.Backspace, Keys.Tab, Keys.LeftShift];
+        Assert.Empty(Layout.SecondPlayer.Bindings.Keys.Intersect(usual));
+        Assert.Equal("ITF", string.Concat(new[] { PadControl.LeftUp, PadControl.RT, PadControl.A }
+            .Select(c => Keys.Name(Layout.SecondPlayer.KeysFor(c).First(k => !Keys.IsMouse(k))))));
+    }
+
+    [Fact]
     public void Presets_cover_every_control()
     {
         // Racing gives its triggers to W and S, so it is included here too.
