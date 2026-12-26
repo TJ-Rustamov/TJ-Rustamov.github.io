@@ -125,6 +125,22 @@ public sealed class WindowTests
     }
 
     [AvaloniaFact]
+    public void Hiding_keys_puts_a_window_in_front_until_Esc()
+    {
+        var window = Open();
+        Tap(Red, Keys.Space);
+        Click(window, "Hide keys from game");
+        Assert.Equal(WindowState.Minimized, window.WindowState);
+        var shield = Shield.Current!;
+        shield.KeyPressQwerty(PhysicalKey.W, RawInputModifiers.None);
+        Assert.True(shield.IsVisible);
+        shield.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Assert.Null(Shield.Current);
+        Assert.Equal(WindowState.Normal, window.WindowState);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Player_keys_never_press_buttons_in_the_window()
     {
         var window = Open();

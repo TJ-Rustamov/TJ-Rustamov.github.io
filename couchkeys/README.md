@@ -28,9 +28,13 @@ stays plugged in and the player carries on when it wakes.
 
 ## Good to know
 
-- **Games still see the normal keys and clicks.** Windows can't hide one keyboard from a game without a keyboard
-  filter driver. If a key does two things, choose controller-only input in the game or clear its keyboard controls.
-- There is still only one mouse cursor, and every mouse moves it. Play fullscreen so clicks stay in the game.
+- **One player's keys also move another player?** The game is reading the normal key presses too. Set it to
+  borderless or windowed, then click **Hide keys from game**. An invisible window catches the keys and clicks while
+  the controllers keep working. Esc stops it, and so does switching windows with Alt+Tab.
+- Hiding keys only works in games that accept controllers while in the background. If yours pauses or ignores them,
+  choose controller-only input in the game, clear its keyboard controls, or use **Change keys** to pick keys it doesn't use.
+- There is no keyboard filter driver on purpose. The usual one (Interception) can leave a PC without a working keyboard
+  after Bluetooth reconnects, and Windows 11 is phasing out the way it is signed.
 - Four players at most; that is the limit of Xbox controllers on Windows.
 - Two keyboards on one shared USB receiver can look like a single keyboard to Windows. Bluetooth has no such problem.
 - If the game runs as administrator, run CouchKeys as administrator too.

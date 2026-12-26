@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
     private readonly KeyEditor _editor;
     private readonly Border _banner;
     private readonly TextBlock _bannerText = Look.Label("", 15, Look.Room, FontWeight.SemiBold);
-    private readonly Button _install, _pause;
+    private readonly Button _install, _pause, _hide;
     private int _refreshQueued;
     private string? _setupProblem;
     private bool _installing;
@@ -36,9 +36,11 @@ public sealed class MainWindow : Window
         Background = Look.Room;
 
         _pause = Look.Button("", () => _session.SetPaused(!_session.Paused));
+        _hide = Look.Button("Hide keys from game", HideKeys);
+        ToolTip.SetTip(_hide, "Use this when the game treats a player's keys as someone else's.");
         var block = new CheckBox { Content = "Block Windows key while playing", IsChecked = true, Focusable = false, Foreground = Look.Muted };
         block.IsCheckedChanged += (_, _) => BlockWindowsKeyChanged?.Invoke(block.IsChecked == true);
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { block, _pause } };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { block, _hide, _pause } };
         DockPanel.SetDock(tools, Dock.Right);
         var header = new DockPanel { Children = { tools, Look.Label("CouchKeys", 26, weight: FontWeight.Bold) } };
 
@@ -67,8 +69,8 @@ public sealed class MainWindow : Window
         Grid.SetRowSpan(_editor, 2);
         grid.Children.Add(_editor);
 
-        var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. Games still see normal keys and clicks too: if one does two things, " +
-            "choose controller-only input in the game or clear its keyboard controls.", 13, Look.Muted);
+        var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. If one player's keys also move another player, " +
+            "set the game to borderless or windowed, come back here and click Hide keys from game.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
         Control[] rows = [header, _banner, grid, tip];
@@ -97,6 +99,21 @@ public sealed class MainWindow : Window
     private void Edit(int index)
     {
         if (_session.Players[index] is { } player) _editor.Open(player);
+    }
+
+    private void HideKeys()
+    {
+        var shield = new Shield(Screens.ScreenFromWindow(this) ?? Screens.Primary);
+        shield.Closed += (_, _) =>
+        {
+            if (!shield.Stopped) return;
+            WindowState = WindowState.Normal;
+            Activate();
+        };
+        // The shield comes first: minimizing a window in front would hand the keyboard to the game.
+        shield.Show();
+        shield.Activate();
+        WindowState = WindowState.Minimized;
     }
 
     private void ToggleMouse(int number)
@@ -146,6 +163,7 @@ public sealed class MainWindow : Window
         var paused = _session.Paused;
         _pause.Content = paused ? "Resume" : "Pause controllers";
         _pause.Classes.Set("primary", paused);
+        _hide.IsEnabled = _session.Playing;
 
         _install.IsVisible = !DriverReady && !_installing;
         _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
