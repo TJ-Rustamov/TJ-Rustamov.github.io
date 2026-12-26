@@ -1,0 +1,157 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using CouchKeys.Core;
+
+namespace CouchKeys.App;
+
+public sealed class MainWindow : Window
+{
+    private readonly Session _session;
+    private readonly Func<Task> _installDriver;
+    private readonly PlayerCard[] _cards;
+    private readonly KeyEditor _editor;
+    private readonly Border _banner;
+    private readonly TextBlock _bannerText = Look.Label("", 15, Look.Room, FontWeight.SemiBold);
+    private readonly Button _install, _pause;
+    private int _refreshQueued;
+    private string? _setupProblem;
+    private bool _installing;
+
+    public MainWindow(Session session, bool driverReady, Func<Task> installDriver)
+    {
+        _session = session;
+        _installDriver = installDriver;
+        DriverReady = driverReady;
+
+        Title = "CouchKeys";
+        Width = 1040;
+        Height = 760;
+        MinWidth = 860;
+        MinHeight = 600;
+        Background = Look.Room;
+
+        _pause = Look.Button("", () => _session.SetPaused(!_session.Paused));
+        var block = new CheckBox { Content = "Block Windows key while playing", IsChecked = true, Focusable = false, Foreground = Look.Muted };
+        block.IsCheckedChanged += (_, _) => BlockWindowsKeyChanged?.Invoke(block.IsChecked == true);
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { block, _pause } };
+        DockPanel.SetDock(tools, Dock.Right);
+        var header = new DockPanel { Children = { tools, Look.Label("CouchKeys", 26, weight: FontWeight.Bold) } };
+
+        _install = new Button { Content = "Install driver" };
+        _install.Click += async (_, _) => await Install();
+        DockPanel.SetDock(_install, Dock.Right);
+        _bannerText.VerticalAlignment = VerticalAlignment.Center;
+        _banner = new Border
+        {
+            Background = Look.Players[1], CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 12),
+            Child = new DockPanel { Children = { _install, _bannerText } },
+        };
+
+        var grid = new Grid { ColumnDefinitions = new("*,*"), RowDefinitions = new("*,*"), ColumnSpacing = 16, RowSpacing = 16 };
+        _cards = new PlayerCard[Session.MaxPlayers];
+        for (var i = 0; i < _cards.Length; i++)
+        {
+            var index = i;
+            _cards[i] = new PlayerCard(i + 1, () => Edit(index), () => ToggleMouse(index + 1), () => _session.Remove(index + 1));
+            Grid.SetColumn(_cards[i], i % 2);
+            Grid.SetRow(_cards[i], i / 2);
+            grid.Children.Add(_cards[i]);
+        }
+        _editor = new KeyEditor(session);
+        Grid.SetColumnSpan(_editor, 2);
+        Grid.SetRowSpan(_editor, 2);
+        grid.Children.Add(_editor);
+
+        var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. Games still see normal keys and clicks too: if one does two things, " +
+            "choose controller-only input in the game or clear its keyboard controls.", 13, Look.Muted);
+
+        var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
+        Control[] rows = [header, _banner, grid, tip];
+        for (var i = 0; i < rows.Length; i++)
+        {
+            Grid.SetRow(rows[i], i);
+            root.Children.Add(rows[i]);
+        }
+        Content = root;
+
+        // Players press keys while this window is in front; none of them should click buttons or scroll.
+        AddHandler(KeyDownEvent, Swallow, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, Swallow, RoutingStrategies.Tunnel);
+        _session.Changed += QueueRefresh;
+        Closed += (_, _) => _session.Changed -= QueueRefresh;
+        Refresh();
+    }
+
+    public bool DriverReady { get; private set; }
+    public event Action? DriverBecameReady;
+    public event Action<bool>? BlockWindowsKeyChanged;
+
+    private static void Swallow(object? sender, KeyEventArgs e) =>
+        e.Handled = !(e.Key == Key.F4 && e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+
+    private void Edit(int index)
+    {
+        if (_session.Players[index] is { } player) _editor.Open(player);
+    }
+
+    private void ToggleMouse(int number)
+    {
+        if (_session.Players[number - 1] is not { } player) return;
+        if (player.Mouse is null) _session.AddClickedMouse(number);
+        else _session.RemoveMouse(number);
+    }
+
+    private async Task Install()
+    {
+        _installing = true;
+        _setupProblem = null;
+        Refresh();
+        try
+        {
+            await _installDriver();
+            DriverReady = true;
+            DriverBecameReady?.Invoke();
+        }
+        catch (Exception e)
+        {
+            _setupProblem = e.Message;
+        }
+        _installing = false;
+        Refresh();
+    }
+
+    // Fast typing on four keyboards must not flood the UI thread, so only one refresh waits at a time.
+    private void QueueRefresh()
+    {
+        if (Interlocked.Exchange(ref _refreshQueued, 1) == 0)
+            Dispatcher.UIThread.Post(() =>
+            {
+                Interlocked.Exchange(ref _refreshQueued, 0);
+                Refresh();
+            }, DispatcherPriority.Render);
+    }
+
+    private void Refresh()
+    {
+        var players = _session.Players;
+        var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
+        for (var i = 0; i < _cards.Length; i++) _cards[i].Show(players[i], i == next);
+        _editor.Refresh(players);
+
+        var paused = _session.Paused;
+        _pause.Content = paused ? "Resume" : "Pause controllers";
+        _pause.Classes.Set("primary", paused);
+
+        _install.IsVisible = !DriverReady && !_installing;
+        _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
+            : _setupProblem ?? (!DriverReady ? "One-time setup: CouchKeys needs a free driver that adds virtual Xbox controllers."
+            : _session.Error is { } error ? $"Something went wrong: {error}"
+            : paused ? "Controllers are paused. Keyboards and mice work normally." : null);
+        _banner.IsVisible = _bannerText.Text is not null;
+    }
+}
