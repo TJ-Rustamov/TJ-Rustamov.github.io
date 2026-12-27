@@ -114,7 +114,7 @@ public sealed class Session : IDisposable
 
     private bool Press(Player player, int key, bool down)
     {
-        player.Mapper.MenuArrows = player.Profile.MenuArrows && (player.Taken || _keysHidden);
+        player.Mapper.MenuKeys = player.Profile.MenuKeys && (player.Taken || _keysHidden);
         if (_paused || !player.Mapper.Key(key, down)) return false;
         player.Pad.Submit(player.Mapper.State);
         return true;
@@ -156,18 +156,23 @@ public sealed class Session : IDisposable
             if (!_paused) OwnerOf(mouse.Id)?.Stick.Move(dx, dy);
     }
 
-    /// <summary>Advances mouse sticks. Call it about 60 times a second or more.</summary>
+    /// <summary>Advances mouse sticks and held keys. Call it about 60 times a second or more.</summary>
     public void Tick(double seconds)
     {
         var changed = false;
         lock (_lock)
             foreach (var player in _players)
             {
-                if (player?.Mouse is null || _paused) continue;
+                if (player is null || _paused) continue;
                 changed |= Guard(() =>
                 {
-                    player.Stick.Tick(seconds, player.Profile.MouseSpeed);
-                    if (!player.Mapper.Mouse(player.Stick.Position)) return false;
+                    var moved = player.Mapper.Tick(seconds);
+                    if (player.Mouse is not null)
+                    {
+                        player.Stick.Tick(seconds, player.Profile.MouseSpeed);
+                        moved |= player.Mapper.Mouse(player.Stick.Position);
+                    }
+                    if (!moved) return false;
                     player.Pad.Submit(player.Mapper.State);
                     return true;
                 });
@@ -292,10 +297,10 @@ public sealed class Session : IDisposable
         Save();
     });
 
-    public void SetMenuArrows(string name, bool on) => Change(() =>
+    public void SetMenuKeys(string name, bool on) => Change(() =>
     {
         var profile = Profile(name);
-        Replace(profile, profile with { MenuArrows = on });
+        Replace(profile, profile with { MenuKeys = on });
     });
 
     /// <summary>Tells the session that no keyboard's normal keys reach the game for now.</summary>

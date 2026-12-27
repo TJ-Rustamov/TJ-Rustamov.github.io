@@ -265,14 +265,14 @@ public sealed class WindowTests
         var window = Open();
         Pick(window, "Blur");
         Click(window, "Edit");
-        var box = window.GetVisualDescendants().OfType<CheckBox>().First(b => b.IsEffectivelyVisible && $"{b.Content}".StartsWith("Arrow"));
+        var box = window.GetVisualDescendants().OfType<CheckBox>().First(b => b.IsEffectivelyVisible && $"{b.Content}".StartsWith("Normal menu"));
         Assert.True(box.IsChecked);
         Shot(window, "13-arrows");
         var at = box.TranslatePoint(new Point(10, box.Bounds.Height / 2), window)!.Value;
         window.MouseDown(at, MouseButton.Left);
         window.MouseUp(at, MouseButton.Left);
         Texts(window);
-        Assert.False(_session.Profiles.Single(p => p.Name == "Blur").MenuArrows);
+        Assert.False(_session.Profiles.Single(p => p.Name == "Blur").MenuKeys);
         Assert.False(box.IsChecked);
         window.Close();
     }

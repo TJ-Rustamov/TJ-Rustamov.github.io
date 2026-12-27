@@ -5,13 +5,18 @@ public sealed class PadMapper(Layout layout)
 {
     // Press order matters: when opposite directions are held, the newest one wins.
     private readonly List<int> _held = [];
+    // How long Enter, Esc and Backspace have been down, for telling a tap from a hold.
+    private readonly Dictionary<int, double> _heldFor = [];
     private (float X, float Y) _mouse;
 
     public Layout Layout { get; private set; } = layout;
     public PadState State { get; private set; }
 
-    /// <summary>Whether the arrow keys press the D-pad too, on top of what the layout gives them.</summary>
-    public bool MenuArrows { get; set; }
+    /// <summary>How long a menu key is held before it becomes the button the layout gives it.</summary>
+    public const double HoldSeconds = 0.6;
+
+    /// <summary>Whether the arrow keys, Enter, Esc and Backspace work in menus. See <see cref="GameProfile"/>.</summary>
+    public bool MenuKeys { get; set; }
 
     /// <returns>True when the pad state changed.</returns>
     public bool Key(int key, bool down)
@@ -20,8 +25,17 @@ public sealed class PadMapper(Layout layout)
         {
             if (_held.Contains(key)) return false; // auto-repeat
             _held.Add(key);
+            _heldFor[key] = 0;
         }
         else if (!_held.Remove(key)) return false;
+        return Update();
+    }
+
+    /// <summary>Lets time pass, for keys that do something else when held.</summary>
+    public bool Tick(double seconds)
+    {
+        if (!MenuKeys || _held.Count == 0) return false;
+        foreach (var key in _held) _heldFor[key] += seconds;
         return Update();
     }
 
@@ -51,8 +65,13 @@ public sealed class PadMapper(Layout layout)
         int lx = 0, ly = 0, rx = 0, ry = 0;
         foreach (var key in _held)
         {
-            if (MenuArrows && Arrow(key) is { } arrow) pressed |= 1u << (int)arrow;
-            if (!Layout.TryGet(key, out var control)) continue;
+            if (MenuKeys && Arrow(key) is { } arrow) pressed |= 1u << (int)arrow;
+            var bound = Layout.TryGet(key, out var control);
+            // Enter and Back keys the player gave to another button, such as an accelerator, are left alone.
+            if (MenuKeys && MenuButton(key) is { } button && (!bound
+                || (control is PadControl.Start or PadControl.Back && _heldFor[key] < HoldSeconds)))
+                (bound, control) = (true, button);
+            if (!bound) continue;
             pressed |= 1u << (int)control;
             switch (control)
             {
@@ -79,6 +98,13 @@ public sealed class PadMapper(Layout layout)
     {
         Keys.Up => PadControl.DpadUp, Keys.Down => PadControl.DpadDown,
         Keys.Left => PadControl.DpadLeft, Keys.Right => PadControl.DpadRight,
+        _ => null,
+    };
+
+    private static PadControl? MenuButton(int key) => key switch
+    {
+        Keys.Enter or Keys.NumEnter => PadControl.A,
+        Keys.Esc or Keys.Backspace => PadControl.B,
         _ => null,
     };
 

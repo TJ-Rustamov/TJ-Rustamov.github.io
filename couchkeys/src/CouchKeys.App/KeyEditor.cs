@@ -31,7 +31,7 @@ internal sealed class KeyEditor : Border
     private readonly TextBlock _hint = Look.Label("", 14, Look.Muted);
     private readonly TextBlock _speed = Look.Label("");
     private readonly Control _speedRow;
-    private readonly CheckBox _menuArrows;
+    private readonly CheckBox _menuKeys;
     private readonly Button _delete;
     private readonly Dictionary<PadControl, Button> _keys = [];
     private string? _profile, _problem;
@@ -67,13 +67,13 @@ internal sealed class KeyEditor : Border
         };
 
         DockPanel.SetDock(_speedRow, Dock.Right);
-        _menuArrows = new CheckBox { Content = "Arrow keys also move through menus (D-pad)", Focusable = false, Foreground = Look.Text };
-        ToolTip.SetTip(_menuArrows, "For controller-only keyboards. Turn it off if the arrow keys do something unwanted while driving.");
-        _menuArrows.Click += (_, _) =>
+        _menuKeys = new CheckBox { Content = "Normal menu keys: arrows move, Enter selects, Esc or Backspace goes back", Focusable = false, Foreground = Look.Text };
+        ToolTip.SetTip(_menuKeys, "For controller-only keyboards. Hold Enter for Start, or Backspace for Back, if those are the keys you gave them.\nTurn this off if the arrow keys do something unwanted while driving.");
+        _menuKeys.Click += (_, _) =>
         {
-            if (_profile is not null) _session.SetMenuArrows(_profile, _menuArrows.IsChecked == true);
+            if (_profile is not null) _session.SetMenuKeys(_profile, _menuKeys.IsChecked == true);
         };
-        var options = new DockPanel { Children = { _speedRow, _menuArrows } };
+        var options = new DockPanel { Children = { _speedRow, _menuKeys } };
 
         var groups = new Grid { ColumnDefinitions = new("*,*,*"), RowDefinitions = new("Auto,Auto"), ColumnSpacing = 36, RowSpacing = 18 };
         for (var i = 0; i < Groups.Length; i++)
@@ -194,7 +194,7 @@ internal sealed class KeyEditor : Border
         _hint.Foreground = _problem is null ? Look.Muted : Look.Players[1];
         _delete.Content = _confirmDelete ? "Really delete?" : "Delete";
         _delete.IsVisible = _session.Profiles.Count > 1;
-        _menuArrows.IsChecked = profile.MenuArrows;
+        _menuKeys.IsChecked = profile.MenuKeys;
         _speedRow.IsVisible = mouse;
         _speed.Text = $"Mouse speed {profile.MouseSpeed}";
         foreach (var (control, button) in _keys)

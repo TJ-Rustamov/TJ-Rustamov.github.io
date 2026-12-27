@@ -7,7 +7,8 @@ namespace CouchKeys.Core;
 /// <param name="oldPath">The file from before profiles existed. It is read once, and never changed.</param>
 public sealed class ProfileStore(string path, string? oldPath = null) : IProfileStore
 {
-    private sealed record FileProfile(string Name, Dictionary<int, PadControl> Keys, int MouseSpeed, bool? MenuArrows = null);
+    private sealed record FileProfile(string Name, Dictionary<int, PadControl> Keys, int MouseSpeed,
+        [property: JsonPropertyName("MenuArrows")] bool? MenuKeys = null); // the name version 6 saved it under
     private sealed record FileData(string Current, List<FileProfile> Profiles, Dictionary<string, KeyboardSettings> Keyboards);
     private sealed record OldKeyboard(string Layout, Dictionary<int, PadControl>? Bindings, InputDevice? Mouse, int MouseSpeed = 0);
 
@@ -26,7 +27,7 @@ public sealed class ProfileStore(string path, string? oldPath = null) : IProfile
     public void Save(SavedData data)
     {
         var file = new FileData(data.Current,
-            data.Profiles.Select(p => new FileProfile(p.Name, new(p.Layout.Bindings), p.MouseSpeed, p.MenuArrows)).ToList(),
+            data.Profiles.Select(p => new FileProfile(p.Name, new(p.Layout.Bindings), p.MouseSpeed, p.MenuKeys)).ToList(),
             new(data.Keyboards));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temp = path + ".tmp";
@@ -44,7 +45,7 @@ public sealed class ProfileStore(string path, string? oldPath = null) : IProfile
             {
                 var layout = new Layout(p.Keys);
                 return new GameProfile(p.Name, layout, Speed(p.MouseSpeed),
-                    p.MenuArrows ?? GameProfile.DefaultMenuArrows(p.Name, layout));
+                    p.MenuKeys ?? GameProfile.DefaultMenuKeys(p.Name, layout));
             })
             .ToArray();
         if (profiles.Length == 0) return SavedData.New;
@@ -69,7 +70,7 @@ public sealed class ProfileStore(string path, string? oldPath = null) : IProfile
             if (same is null)
             {
                 same = new GameProfile(Names.Unique(name, profiles.Select(p => p.Name)), layout, Speed(keyboard.MouseSpeed),
-                    GameProfile.DefaultMenuArrows(name, layout));
+                    GameProfile.DefaultMenuKeys(name, layout));
                 profiles.Add(same);
             }
             used[id] = same.Name;

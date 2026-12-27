@@ -8,7 +8,7 @@ public static class Keys
 {
     public const int Extended = 0x100;
 
-    public const int Esc = 0x01, Backspace = 0x0E, Tab = 0x0F, Enter = 0x1C, LeftShift = 0x2A, Space = 0x39;
+    public const int Esc = 0x01, Backspace = 0x0E, Tab = 0x0F, Enter = 0x1C, LeftShift = 0x2A, Space = 0x39, NumEnter = 0x11C;
     public const int Q = 0x10, W = 0x11, E = 0x12, R = 0x13, T = 0x14, U = 0x16, I = 0x17, O = 0x18;
     public const int A = 0x1E, S = 0x1F, D = 0x20, F = 0x21, G = 0x22, H = 0x23, J = 0x24, K = 0x25, L = 0x26;
     public const int Z = 0x2C, X = 0x2D, C = 0x2E, V = 0x2F, B = 0x30, N = 0x31, M = 0x32;
@@ -41,7 +41,7 @@ public static class Keys
             [Up] = "↑", [Down] = "↓", [Left] = "←", [Right] = "→",
             [Home] = "Home", [0x14F] = "End", [0x149] = "Page Up", [0x151] = "Page Down",
             [0x152] = "Insert", [0x153] = "Delete", [0x137] = "Print Screen",
-            [0x11C] = "Num Enter", [0x135] = "Num /", [0x37] = "Num *", [0x4A] = "Num -", [0x4E] = "Num +",
+            [NumEnter] = "Num Enter", [0x135] = "Num /", [0x37] = "Num *", [0x4A] = "Num -", [0x4E] = "Num +",
             [0x47] = "Num 7", [0x48] = "Num 8", [0x49] = "Num 9", [0x4B] = "Num 4", [0x4C] = "Num 5",
             [0x4D] = "Num 6", [0x4F] = "Num 1", [0x50] = "Num 2", [0x51] = "Num 3", [0x52] = "Num 0",
             [0x53] = "Num .", [0x56] = "\\",

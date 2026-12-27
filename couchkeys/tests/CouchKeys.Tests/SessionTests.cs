@@ -241,7 +241,7 @@ public sealed class SessionTests
         Assert.True(_pads.All[0].State.Has(PadControl.DpadUp) && _pads.All[0].State.Has(PadControl.RT));
         _session.SetKeysHidden(false);
 
-        _session.SetMenuArrows("Blur", false);
+        _session.SetMenuKeys("Blur", false);
         _session.Key(Blue, Keys.Up, true, true, taken: true);
         Assert.False(_pads.All[1].State.Has(PadControl.DpadUp));
         Assert.True(_pads.All[1].State.Has(PadControl.RT));
@@ -254,12 +254,12 @@ public sealed class SessionTests
         var store = new ProfileStore(path);
         store.Save(SavedData.New);
         var text = File.ReadAllText(path);
-        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuArrows));
+        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuKeys));
         File.WriteAllText(path, System.Text.RegularExpressions.Regex.Replace(text, @",\s*""MenuArrows"": \w+", "").Replace("WRC", "Dirt"));
         Assert.DoesNotContain("MenuArrows", File.ReadAllText(path));
-        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuArrows));
-        store.Save(store.Load() with { Profiles = [GameProfile.Starters[1] with { MenuArrows = false }] });
-        Assert.False(store.Load().Profiles[0].MenuArrows);
+        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuKeys));
+        store.Save(store.Load() with { Profiles = [GameProfile.Starters[1] with { MenuKeys = false }] });
+        Assert.False(store.Load().Profiles[0].MenuKeys);
     });
 
     [Fact]
@@ -298,6 +298,52 @@ public sealed class SessionTests
             Assert.Equal(default, _pads.All[0].State); // player 1 never moves
         }
     });
+
+    [Fact]
+    public void Enter_selects_and_esc_goes_back_only_from_keyboards_the_game_cannot_see()
+    {
+        Join(Red);
+        _session.Key(Blue, Keys.Space, true, true, taken: true);
+        _session.Key(Blue, Keys.Space, false, true, taken: true);
+        _session.UseForEveryone("Blur");
+        void Taken(int key, bool down) => _session.Key(Blue, key, down, true, taken: true);
+        PadControl[] Pressed(int pad) => [.. Enum.GetValues<PadControl>().Where(c => _pads.All[pad].State.Has(c))];
+
+        Down(Red, Keys.Enter);
+        Assert.Equal([PadControl.Start], Pressed(0)); // unchanged
+
+        Taken(Keys.Enter, true);
+        Assert.Equal([PadControl.A], Pressed(1));
+        _session.Tick(0.3);
+        Assert.Equal([PadControl.A], Pressed(1));
+        _session.Tick(0.4); // held
+        Assert.Equal([PadControl.Start], Pressed(1));
+        Taken(Keys.Enter, false);
+        Assert.Empty(Pressed(1));
+        Taken(Keys.Enter, true); // the next tap starts again
+        Assert.Equal([PadControl.A], Pressed(1));
+        Taken(Keys.Enter, false);
+
+        foreach (var key in new[] { Keys.Esc, Keys.Backspace })
+        {
+            Taken(key, true);
+            _session.Tick(1);
+            Assert.Equal([PadControl.B], Pressed(1));
+            Taken(key, false);
+        }
+
+        // A key given to something else keeps doing that, and nothing more.
+        _session.Capture("Blur", PadControl.RB);
+        Taken(Keys.Enter, true);
+        Taken(Keys.Enter, false);
+        Taken(Keys.Enter, true);
+        Assert.Equal([PadControl.RB], Pressed(1));
+        Taken(Keys.Enter, false);
+
+        _session.SetMenuKeys("Blur", false);
+        Taken(Keys.Esc, true);
+        Assert.Empty(Pressed(1));
+    }
 
     private void GiveMouse(int player)
     {
