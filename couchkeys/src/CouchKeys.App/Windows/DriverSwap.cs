@@ -12,38 +12,31 @@ namespace CouchKeys.App.Windows;
 [SupportedOSPlatform("windows")]
 public static class DriverSwap
 {
-    public const string TakeArgument = "--take-keyboard", GiveBackArgument = "--give-back-keyboard", BorrowArgument = "--borrow-keyboard";
+    public const string TakeArgument = "--take-keyboard", GiveBackArgument = "--give-back-keyboard";
 
     /// <summary>Marks the keyboards this app has taken, so it finds only its own.</summary>
     public static readonly Guid InterfaceId = new("5b0c2d9e-3f0a-4c0e-9d52-7f6a1c8e4b31");
 
-    private const int RestartNeeded = 3010, NotAKeyboard = 87, Cancelled = 1223, NotFinished = 1;
+    private const int RestartNeeded = 3010, NotAKeyboard = 87, Cancelled = 1223;
     private static readonly Guid UsbDeviceClass = new("88bae032-5a81-49f0-bc3d-a4ff138216d6");
 
     /// <summary>Asks Windows for permission and runs the swap.</summary>
     public static async Task RunElevated(string argument, string usbInstance)
     {
-        using var process = StartElevated(argument, usbInstance);
-        await process.WaitForExitAsync();
-        ThrowIfFailed(process.ExitCode);
-    }
-
-    internal static Process StartElevated(params string[] arguments)
-    {
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        start.ArgumentList.Add(argument);
+        start.ArgumentList.Add(usbInstance);
+        int code;
         try
         {
-            return Process.Start(start) ?? throw new InvalidOperationException("Windows did not start the change.");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Windows did not start the change.");
+            await process.WaitForExitAsync();
+            code = process.ExitCode;
         }
         catch (Win32Exception e) when (e.NativeErrorCode == Cancelled)
         {
             throw new InvalidOperationException("Nothing changed: Windows was not given permission.");
         }
-    }
-
-    internal static void ThrowIfFailed(int code)
-    {
         if (code == RestartNeeded) throw new InvalidOperationException("Unplug that keyboard and plug it back in to finish.");
         if (code != 0) throw new InvalidOperationException($"Windows could not switch that keyboard (code 0x{code:X}).");
     }
@@ -60,41 +53,6 @@ public static class DriverSwap
         catch (Win32Exception e)
         {
             return e.NativeErrorCode;
-        }
-    }
-
-    /// <summary>Runs in the elevated copy: takes a keyboard, and gives it back when the app asks or is gone.</summary>
-    public static int RunBorrow(string usbInstance, int appId, string name)
-    {
-        if (!DeviceInfo.IsUsbBootKeyboard(usbInstance)) return NotAKeyboard;
-        SetProcessShutdownParameters(0x100, 0); // when Windows shuts down, close this after the app
-        return Borrow(appId, name, () => Run(TakeArgument, usbInstance), () => Run(GiveBackArgument, usbInstance));
-    }
-
-    /// <summary>Takes the keyboard, then switches it each time the app asks, and always ends with it given back.</summary>
-    public static int Borrow(int appId, string name, Func<int> take, Func<int> giveBack)
-    {
-        // Everything that can fail comes before the keyboard is touched.
-        using var done = EventWaitHandle.OpenExisting(name + ".done");
-        using var switchNow = EventWaitHandle.OpenExisting(name + ".switch");
-        using var quit = EventWaitHandle.OpenExisting(name + ".quit");
-        using var app = Process.GetProcessById(appId);
-        _ = app.SafeHandle; // keeps this process apart from a later one with the same number
-        WaitHandle[] requests = [quit, switchNow];
-        for (var taken = false; ;)
-        {
-            var code = taken ? giveBack() : take();
-            if (!taken && code == RestartNeeded)
-            {
-                giveBack();
-                return NotFinished;
-            }
-            if (code != 0) return code;
-            taken = !taken;
-            done.Set();
-            int request;
-            while ((request = WaitHandle.WaitAny(requests, 300)) == WaitHandle.WaitTimeout && !app.HasExited) { }
-            if (request != 1) return taken ? giveBack() : 0;
         }
     }
 
@@ -236,7 +194,6 @@ public static class DriverSwap
     private static extern bool DiInstallDevice(nint parent, nint set, ref SP_DEVINFO_DATA data, ref SP_DRVINFO_DATA driver, uint flags, out bool restart);
     [DllImport("newdev", SetLastError = true)]
     private static extern bool DiUninstallDevice(nint parent, nint set, ref SP_DEVINFO_DATA data, uint flags, out bool restart);
-    [DllImport("kernel32")] private static extern bool SetProcessShutdownParameters(uint level, uint flags);
     [DllImport("cfgmgr32")] private static extern int CM_Get_Parent(out uint parent, uint node, uint flags);
     [DllImport("cfgmgr32")] private static extern int CM_Reenumerate_DevNode(uint node, uint flags);
     [DllImport("advapi32", EntryPoint = "RegSetValueExW", CharSet = CharSet.Unicode)]

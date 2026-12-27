@@ -28,13 +28,6 @@ public sealed class WindowTests
     {
         public ControllerOnlyState State = ControllerOnlyState.Off;
         public string? Problem;
-        public bool Borrowed;
-        public bool IsBorrowed(string id) => Borrowed && State == ControllerOnlyState.On && id == "red";
-        public Task SwitchByKey(string id)
-        {
-            Borrowed = true;
-            return Set(id, State != ControllerOnlyState.On);
-        }
         public event Action? Changed;
         public ControllerOnlyState StateOf(string id) => id == "red" ? State : ControllerOnlyState.Unavailable;
         public Task Set(string id, bool on)
@@ -263,25 +256,28 @@ public sealed class WindowTests
         Shot(window, "12-warning");
         Click(window, "Controller-only");
         Assert.DoesNotContain(warning, Texts(window));
-        Assert.Contains("The game may also use its own keys here.", Texts(window)); // the one left, a Bluetooth one
+        Assert.Contains("Keys may do two things. Click Keyboard only.", Texts(window)); // the one left, a Bluetooth one
         window.Close();
     }
 
     [AvaloniaFact]
-    public void The_last_typing_keyboard_says_it_comes_back()
+    public void The_player_with_the_normal_keyboard_is_told_to_use_keyboard_only()
     {
-        var window = Open(only: new FakeControllerOnly { Borrowed = true });
+        const string warning = "Keys may do two things. Click Keyboard only.";
+        var window = Open(only: new FakeControllerOnly());
+        Tap(Blue, Keys.Space);
         Tap(Red, Keys.Space);
-        void Shortcut()
-        {
-            foreach (var down in new[] { true, false })
-                foreach (var key in new[] { Keys.LeftCtrl, Keys.F1 }) _session.Key(Red, key, down, true);
-        }
-        Shortcut();
-        Assert.Contains("Controller-only. Ctrl+F1 to type again.", Texts(window));
-        Shot(window, "14-borrowed");
-        Shortcut();
-        Assert.DoesNotContain("Controller-only. Ctrl+F1 to type again.", Texts(window));
+        Assert.DoesNotContain(warning, Texts(window));
+        Click(window, "Controller-only");
+        Assert.Contains(warning, Texts(window));
+        Shot(window, "14-twice");
+        Click(window, "Keyboard only");
+        Assert.True(_session.Players[0]!.KeyboardOnly);
+        Assert.DoesNotContain(warning, Texts(window));
+        Assert.Contains("Normal keyboard. Its keys are set in the game.", Texts(window));
+        Shot(window, "16-keyboard");
+        Click(window, "Use as controller");
+        Assert.False(_session.Players[0]!.KeyboardOnly);
         window.Close();
     }
 

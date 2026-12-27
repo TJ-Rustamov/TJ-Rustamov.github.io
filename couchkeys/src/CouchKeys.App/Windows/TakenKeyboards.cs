@@ -14,7 +14,6 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     private readonly Dictionary<string, Reader> _readers = []; // by device path
     private readonly Timer _scan;
     private readonly HashSet<string> _leaving = []; // being given back, so not to be reopened
-    private readonly Dictionary<string, BorrowedKeyboard> _loans = []; // by USB instance
     private bool _disposed;
 
     public TakenKeyboards(Session session, InputListener listener)
@@ -33,82 +32,25 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
         return _listener.UsbInstanceOf(keyboardId) is null ? ControllerOnlyState.Unavailable : ControllerOnlyState.Off;
     }
 
-    public bool IsBorrowed(string keyboardId)
+    public async Task Set(string keyboardId, bool on)
     {
-        lock (_readers)
-            return _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId) is { } reader
-                && LoanOf(reader.Instance) is { Held: true };
-    }
-
-    private BorrowedKeyboard? LoanOf(string instance) => _loans.GetValueOrDefault(instance) is { Active: true } loan ? loan : null;
-
-    public Task Set(string keyboardId, bool on) =>
-        on ? Take(keyboardId, forGood: _listener.AnotherKeyboardTypes(keyboardId)) : GiveBack(keyboardId);
-
-    public async Task SwitchByKey(string keyboardId)
-    {
-        switch (StateOf(keyboardId))
+        if (on)
         {
-            case ControllerOnlyState.Unavailable:
-                throw new InvalidOperationException("Only USB keyboards can be controller-only.");
-            case ControllerOnlyState.On when !IsBorrowed(keyboardId):
-                return;
-            case ControllerOnlyState.On:
-                await GiveBack(keyboardId);
-                Beep(500, 150);
-                return;
-            default:
-                await Take(keyboardId, forGood: false);
-                Beep(1000, 150); // the app can't be seen during a game
-                return;
+            if (!_listener.AnotherKeyboardTypes(keyboardId))
+                throw new InvalidOperationException("This is the last keyboard that can type, so it stays a normal keyboard. Click Keyboard only on its card instead.");
+            if (_listener.UsbInstanceOf(keyboardId) is { } usb) await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+            return;
         }
-    }
-
-    private async Task Take(string keyboardId, bool forGood)
-    {
-        if (_listener.UsbInstanceOf(keyboardId) is not { } usb) return;
-        BorrowedKeyboard? loan, ended;
-        lock (_readers)
-        {
-            loan = LoanOf(usb);
-            if (loan is null && _loans.Remove(usb, out ended)) ended.Dispose();
-        }
-        if (loan is not null) await loan.Switch();
-        else if (forGood) await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
-        else
-        {
-            loan = await BorrowedKeyboard.Take(usb);
-            bool late;
-            lock (_readers)
-            {
-                late = _disposed;
-                if (!late) _loans[usb] = loan;
-            }
-            if (late) loan.Dispose(); // the app closed meanwhile
-        }
-    }
-
-    private async Task GiveBack(string keyboardId)
-    {
         string? instance;
-        BorrowedKeyboard? loan = null;
         lock (_readers)
         {
             var reader = _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId);
             instance = reader?.Instance;
-            if (instance is not null)
-            {
-                _leaving.Add(instance);
-                loan = LoanOf(instance);
-            }
+            if (instance is not null) _leaving.Add(instance);
             reader?.Dispose(); // Windows can't change the driver while it is in use
         }
         if (instance is null) return;
-        try
-        {
-            if (loan is { Held: true }) await loan.Switch();
-            else await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance);
-        }
+        try { await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance); }
         finally { lock (_readers) _leaving.Remove(instance); }
     }
 
@@ -142,7 +84,6 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             _disposed = true;
             foreach (var reader in _readers.Values) reader.Dispose();
         }
-        foreach (var loan in _loans.Values) loan.Dispose();
     }
 
     private sealed class Reader : IDisposable
@@ -192,7 +133,12 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             WinUsb_ControlTransfer(usb, setProtocol, 0, 0, out _, 0);
             for (byte i = 0; i < settings.NumEndpoints; i++)
                 if (WinUsb_QueryPipe(usb, 0, i, out var pipe) && pipe.PipeType == UsbdPipeTypeInterrupt && (pipe.PipeId & 0x80) != 0)
+                {
+                    // A hiccup of a wireless receiver is then cleared by Windows, instead of dropping the player.
+                    byte on = 1;
+                    WinUsb_SetPipePolicy(usb, pipe.PipeId, AUTO_CLEAR_STALL, sizeof(byte), ref on);
                     return pipe;
+                }
             return null;
         }
 
@@ -228,6 +174,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     private const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2;
     private const uint OPEN_EXISTING = 3, FILE_FLAG_OVERLAPPED = 0x40000000;
     private const int UsbdPipeTypeInterrupt = 3;
+    private const uint AUTO_CLEAR_STALL = 2;
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct USB_INTERFACE_DESCRIPTOR
@@ -251,7 +198,6 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
         public ushort Value, Index, Length;
     }
 
-    [DllImport("kernel32")] private static extern bool Beep(uint frequency, uint milliseconds);
     [DllImport("kernel32", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
     [DllImport("winusb")] private static extern bool WinUsb_Initialize(SafeFileHandle file, out nint usb);
@@ -260,5 +206,6 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     [DllImport("winusb")] private static extern bool WinUsb_QueryPipe(nint usb, byte alternate, byte index, out WINUSB_PIPE_INFORMATION pipe);
     [DllImport("winusb")] private static extern bool WinUsb_ControlTransfer(nint usb, WINUSB_SETUP_PACKET setup, nint buffer, uint length, out uint sent, nint overlapped);
     [DllImport("winusb")] private static extern bool WinUsb_ReadPipe(nint usb, byte pipe, [Out] byte[] buffer, uint length, out uint read, nint overlapped);
+    [DllImport("winusb")] private static extern bool WinUsb_SetPipePolicy(nint usb, byte pipe, uint policy, uint length, ref byte value);
     [DllImport("winusb")] private static extern bool WinUsb_AbortPipe(nint usb, byte pipe);
 }

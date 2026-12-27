@@ -16,7 +16,8 @@ public interface IPadFactory
 
 /// <summary>A snapshot of one player, safe to read on any thread.</summary>
 public sealed record PlayerView(
-    int Number, InputDevice Keyboard, bool Connected, string Profile, PadState State, InputDevice? Mouse);
+    int Number, InputDevice Keyboard, bool Connected, string Profile, PadState State, InputDevice? Mouse,
+    bool KeyboardOnly);
 
 /// <summary>
 /// Owns the four player slots. Input arrives on one thread and UI commands on another, so all
@@ -36,8 +37,7 @@ public sealed class Session : IDisposable
         public InputDevice? Mouse = mouse;
         public bool Connected = true;
         public bool Taken;
-        public readonly HashSet<int> SwitchKeys = []; // Ctrl and F1, while they are down
-        public bool Switching;
+        public bool KeyboardOnly;
     }
 
     private readonly IPadFactory _pads;
@@ -62,9 +62,6 @@ public sealed class Session : IDisposable
 
     public event Action? Changed;
 
-    /// <summary>Ctrl+F1 was pressed and let go on this player's keyboard (its id).</summary>
-    public event Action<string>? SwitchPressed;
-
     public IReadOnlyList<GameProfile> Profiles { get { lock (_lock) return [.. _profiles]; } }
 
     /// <summary>The profile everyone uses unless they picked their own.</summary>
@@ -86,7 +83,7 @@ public sealed class Session : IDisposable
         {
             lock (_lock)
                 return _players.Select((p, i) => p is null ? null : new PlayerView(
-                    i + 1, p.Keyboard, p.Connected, p.Profile.Name, p.Mapper.State, p.Mouse)).ToArray();
+                    i + 1, p.Keyboard, p.Connected, p.Profile.Name, p.Mapper.State, p.Mouse, p.KeyboardOnly)).ToArray();
         }
     }
 
@@ -94,31 +91,9 @@ public sealed class Session : IDisposable
     /// <param name="taken">The keyboard was taken from Windows, so games can't see its keys.</param>
     public void Key(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken = false)
     {
-        bool changed, switched = false;
-        lock (_lock)
-        {
-            if (!_typing && _capturing is null && Find(keyboard.Id) is { } player && SwitchKey(player, key, down, out switched)) changed = false;
-            else changed = Guard(() => HandleKey(keyboard, key, down, mayJoin, taken));
-        }
+        bool changed;
+        lock (_lock) changed = Guard(() => HandleKey(keyboard, key, down, mayJoin, taken));
         if (changed) Changed?.Invoke();
-        if (switched) SwitchPressed?.Invoke(keyboard.Id);
-    }
-
-    /// <returns>True when the key belongs to Ctrl+F1, and so must not press anything.</returns>
-    private static bool SwitchKey(Player player, int key, bool down, out bool switched)
-    {
-        switched = false;
-        if (key is not (Keys.LeftCtrl or Keys.RightCtrl or Keys.F1)) return false;
-        if (down) player.SwitchKeys.Add(key);
-        else player.SwitchKeys.Remove(key);
-        if (down && key == Keys.F1 && player.SwitchKeys.Count > 1) return player.Switching = true;
-        // Only once everything is let go: a keyboard that changes hands with a key down could leave it stuck.
-        if (player.Switching && player.SwitchKeys.Count == 0)
-        {
-            player.Switching = false;
-            switched = true;
-        }
-        return key == Keys.F1 && player.Switching || switched && key == Keys.F1;
     }
 
     private bool HandleKey(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken)
@@ -142,10 +117,13 @@ public sealed class Session : IDisposable
     private bool Press(Player player, int key, bool down)
     {
         player.Mapper.MenuKeys = player.Profile.MenuKeys && (player.Taken || _keysHidden);
-        if (_paused || !player.Mapper.Key(key, down)) return false;
+        if (_paused || IsSilent(player) || !player.Mapper.Key(key, down)) return false;
         player.Pad.Submit(player.Mapper.State);
         return true;
     }
+
+    // While games can't see its keys, a keyboard is only of use as a controller.
+    private bool IsSilent(Player player) => player.KeyboardOnly && !player.Taken && !_keysHidden;
 
     private bool Join(InputDevice keyboard)
     {
@@ -153,7 +131,7 @@ public sealed class Session : IDisposable
         if (slot < 0) return false;
         var settings = SettingsOf(keyboard.Id);
         var mouse = settings.Mouse is { } known && OwnerOf(known.Id) is null ? known : null;
-        _players[slot] = new Player(keyboard, _pads.Connect(), Profile(settings.Profile ?? _current), mouse);
+        _players[slot] = new Player(keyboard, _pads.Connect(), Profile(settings.Profile ?? _current), mouse) { KeyboardOnly = settings.KeyboardOnly };
         _error = null;
         return true;
     }
@@ -190,7 +168,7 @@ public sealed class Session : IDisposable
         lock (_lock)
             foreach (var player in _players)
             {
-                if (player is null || _paused) continue;
+                if (player is null || _paused || IsSilent(player)) continue;
                 changed |= Guard(() =>
                 {
                     var moved = player.Mapper.Tick(seconds);
@@ -232,9 +210,21 @@ public sealed class Session : IDisposable
     {
         if (Find(id) is not { } player) return;
         player.Connected = false;
-        player.SwitchKeys.Clear();
-        player.Switching = false;
         Release(player);
+    });
+
+    /// <summary>
+    /// For the player whose normal keyboard the game reads itself. Their controller stays plugged in, so nobody else's
+    /// place changes, but it presses nothing, so no key does two things.
+    /// </summary>
+    public void SetKeyboardOnly(int number, bool on) => Change(() =>
+    {
+        if (_players[number - 1] is not { } player) return;
+        Release(player);
+        player.KeyboardOnly = on;
+        var id = player.Keyboard.Id;
+        _keyboards[id] = SettingsOf(id) with { KeyboardOnly = on };
+        Save();
     });
 
     public void KeyboardFound(string id) => Change(() =>

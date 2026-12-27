@@ -81,7 +81,7 @@ public sealed class MainWindow : Window
         {
             var index = i;
             _cards[i] = new PlayerCard(i + 1, choice => _session.UseFor(index + 1, choice), () => CreateProfile(index + 1), () => Edit(index), () => ToggleMouse(index + 1),
-                async () => await ToggleControllerOnly(index), () => _session.Remove(index + 1));
+                async () => await ToggleControllerOnly(index), () => ToggleKeyboardOnly(index), () => _session.Remove(index + 1));
             Grid.SetColumn(_cards[i], i % 2);
             Grid.SetRow(_cards[i], i / 2);
             grid.Children.Add(_cards[i]);
@@ -92,7 +92,7 @@ public sealed class MainWindow : Window
         grid.Children.Add(_editor);
 
         var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. If one player's keys also move another player, " +
-            "click Controller-only on their card, or press Ctrl+F1 on your own keyboard to switch it back and forth. " +
+            "click Controller-only on their card. The one who keeps a normal keyboard clicks Keyboard only. " +
             "No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
@@ -121,12 +121,10 @@ public sealed class MainWindow : Window
             _editor.CancelCapture();
         };
         _session.Changed += QueueRefresh;
-        _session.SwitchPressed += OnSwitchPressed;
         if (_controllerOnly is not null) _controllerOnly.Changed += QueueRefresh;
         Closed += (_, _) =>
         {
             _session.Changed -= QueueRefresh;
-            _session.SwitchPressed -= OnSwitchPressed;
             if (_controllerOnly is not null) _controllerOnly.Changed -= QueueRefresh;
         };
         Refresh();
@@ -161,26 +159,24 @@ public sealed class MainWindow : Window
         Dispatcher.UIThread.Post(() => _editor.Open(name, rename: true), DispatcherPriority.Background);
     }
 
-    private Task ToggleControllerOnly(int index) =>
-        _controllerOnly is null || _session.Players[index] is not { } player ? Task.CompletedTask
-            : Switch(() => _controllerOnly.Set(player.Keyboard.Id, _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On));
-
-    private async Task Switch(Func<Task> change)
+    private async Task ToggleControllerOnly(int index)
     {
-        if (_switching) return;
+        if (_controllerOnly is null || _session.Players[index] is not { } player || _switching) return;
+        var on = _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On;
         _switching = true;
         _keyboardProblem = null;
         Refresh();
-        try { await change(); }
+        try { await _controllerOnly.Set(player.Keyboard.Id, on); }
         catch (Exception e) { _keyboardProblem = e.Message; }
         _switching = false;
         Refresh();
     }
 
-    private void OnSwitchPressed(string keyboardId) => Dispatcher.UIThread.Post(async () =>
+    private void ToggleKeyboardOnly(int index)
     {
-        if (_controllerOnly is not null) await Switch(() => _controllerOnly.SwitchByKey(keyboardId));
-    });
+        _keyboardProblem = null;
+        if (_session.Players[index] is { } player) _session.SetKeyboardOnly(index + 1, !player.KeyboardOnly);
+    }
 
     private void HideKeys()
     {
@@ -245,18 +241,16 @@ public sealed class MainWindow : Window
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
         var states = players.Select(p => p is not null && _controllerOnly is not null
             ? _controllerOnly.StateOf(p.Keyboard.Id) : ControllerOnlyState.Unavailable).ToArray();
-        var normalKeyboards = 0;
+        // Games give every normal keyboard to one player, so there should be just one.
+        bool IsNormal(int i) => players[i] is not null && states[i] != ControllerOnlyState.On;
+        var normal = Enumerable.Range(0, players.Count).Where(IsNormal).OrderBy(i => !players[i]!.KeyboardOnly).ToArray();
         for (var i = 0; i < _cards.Length; i++)
         {
-            var only = states[i];
-            string? warning = null;
-            // Games give every normal keyboard to one player, and use their own keys for it on top of the controller.
-            if (players[i] is not null && only != ControllerOnlyState.On)
-                warning = normalKeyboards++ > 0 ? "These keys may also move player 1."
-                    : states.Contains(ControllerOnlyState.On) ? "The game may also use its own keys here." : null;
-            if (warning is not null && only == ControllerOnlyState.Off) warning += " Click Controller-only.";
-            var borrowed = players[i] is { } player && _controllerOnly?.IsBorrowed(player.Keyboard.Id) == true;
-            _cards[i].Show(players[i], i == next, only, borrowed, warning, profiles);
+            var warning = !IsNormal(i) ? CardWarning.None
+                : i != normal[0] ? CardWarning.MovesAnother
+                : !players[i]!.KeyboardOnly && states.Contains(ControllerOnlyState.On) ? CardWarning.PressesTwice
+                : CardWarning.None;
+            _cards[i].Show(players[i], i == next, states[i], warning, profiles);
         }
         _editor.Refresh();
 
@@ -268,7 +262,7 @@ public sealed class MainWindow : Window
         _install.IsVisible = !DriverReady && !_installing;
         _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
             : _setupProblem ?? (!DriverReady ? "One-time setup: CouchKeys needs a free driver that adds virtual Xbox controllers."
-            : _switching ? "Switching that keyboard. Windows may ask for permission."
+            : _switching ? "Switching that keyboard. Windows will ask for permission."
             : _keyboardProblem is not null ? _keyboardProblem
             : _session.Error is { } error ? $"Something went wrong: {error}"
             : paused ? "Controllers are paused. Keyboards and mice work normally." : null);

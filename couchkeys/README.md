@@ -52,11 +52,10 @@ arrow keys do something unwanted while driving.
 - **One player's keys also move another player?** The game is reading the normal key presses too. Two ways to stop it:
   - **Controller-only** (USB keyboards, any game): takes that keyboard away from Windows, so it exists only as a controller.
     It can't type until you click **Give back**, even after CouchKeys is closed or the PC restarts. Do this for every
-    player, or the game will also use its own built-in keys for the one that is left. The last keyboard that can type is
-    only borrowed: it comes back by itself when CouchKeys closes. **Ctrl+F1** on your own keyboard borrows it and gives it
-    back, also during a game; Windows asks for permission only the first time. It does nothing on the other players'
-    controller-only keyboards. A high beep means controller, a low one means keyboard. If the PC loses power first, open CouchKeys and click
-    **Give back** with the mouse; the sign-in screen has an on-screen keyboard under its accessibility button.
+    player except one, who keeps a normal keyboard. CouchKeys never takes the last keyboard that can type.
+  - The player with the normal keyboard clicks **Keyboard only**. The game reads that keyboard itself, so CouchKeys stops
+    pressing controller buttons for it, and its keys are set in the game's own options. Their controller stays plugged in
+    but idle, so the other players keep their places.
   - **Hide keys from game** (any keyboard, some games): set the game to borderless or windowed first. An invisible window
     catches keys and clicks. Esc or Alt+Tab stops it. The game must accept controllers while in the background.
 - **Getting a keyboard back by hand:** Device Manager > Universal Serial Bus devices > right-click the keyboard (often

@@ -380,33 +380,34 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public void Ctrl_F1_asks_once_and_only_after_both_are_let_go()
+    public void A_keyboard_only_player_presses_nothing_and_keeps_everyones_place()
     {
         Join(Red, Blue);
-        var asked = new List<string>();
-        _session.SwitchPressed += asked.Add;
-        Down(Red, Keys.F1); // alone it is an ordinary key
-        Up(Red, Keys.F1);
-        Down(Blue, Keys.LeftCtrl); // two keyboards don't make one shortcut
-        Down(Red, Keys.F1);
-        Up(Red, Keys.F1);
-        Up(Blue, Keys.LeftCtrl);
-        Assert.Empty(asked);
+        GiveMouse(1);
+        Down(Red, Keys.Space);
+        _session.SetKeyboardOnly(1, true);
+        Assert.Equal(default, _pads.All[0].State); // let go
+        Up(Red, Keys.Space);
+        Down(Red, Keys.Space);
+        _session.MouseButton(Mouse, Keys.MouseLeft, true);
+        for (var i = 0; i < 20; i++) { _session.MouseMove(Mouse, 40, 0); _session.Tick(0.008); }
+        Assert.Equal(default, _pads.All[0].State);
+        Assert.False(_pads.All[0].Unplugged);
+        Down(Blue, Keys.Space);
+        Assert.True(_pads.All[1].State.Has(PadControl.A));
 
-        Down(Red, Keys.RightCtrl);
-        Down(Red, Keys.F1);
-        Down(Red, Keys.F1); // auto-repeat
-        Up(Red, Keys.F1);
-        Assert.Empty(asked);
-        Up(Red, Keys.RightCtrl);
-        Assert.Equal(["red"], asked);
+        _session.Remove(1);
+        Join(Red);
+        Assert.True(_session.Players[0]!.KeyboardOnly); // remembered
 
-        Down(Red, Keys.LeftCtrl);
-        Down(Red, Keys.F1);
-        _session.KeyboardLost("red"); // the releases never arrive
-        Down(Red, Keys.F1);
-        Up(Red, Keys.F1);
-        Assert.Single(asked);
+        _session.SetKeysHidden(true); // the game sees no keys now, so the controller is needed
+        Down(Red, Keys.Space);
+        Assert.True(_pads.All[2].State.Has(PadControl.A));
+        _session.SetKeysHidden(false);
+        Assert.Equal(default, _pads.All[2].State);
+        _session.SetKeyboardOnly(1, false);
+        Down(Red, Keys.Space);
+        Assert.True(_pads.All[2].State.Has(PadControl.A));
     }
 
     [Fact]
@@ -421,6 +422,43 @@ public sealed class SessionTests
         _session.Remove(2);
         Join(Blue);
         Assert.Equal(name, _session.Players[1]!.Profile);
+    }
+
+    [Fact]
+    public void One_keyboard_and_three_controllers_play_at_once_without_touching_each_other()
+    {
+        InputDevice[] others = [Blue, new("green", "Third"), new("yellow", "Fourth")];
+        Join(Red);
+        _session.SetKeyboardOnly(1, true);
+        _session.UseForEveryone("Blur");
+        void All(int key, bool down)
+        {
+            Down(Red, key);
+            foreach (var other in others) _session.Key(other, key, down, true, taken: true);
+            if (!down) Up(Red, key);
+        }
+        All(Keys.Space, true);
+        All(Keys.Space, false);
+        Assert.Equal(4, _pads.All.Count);
+
+        // Everyone accelerates; each then does something different.
+        All(Keys.Up, true);
+        int[] keys = [Keys.Left, Keys.Right, Keys.Space];
+        PadControl[] expected = [PadControl.LeftLeft, PadControl.LeftRight, PadControl.A];
+        for (var i = 0; i < 3; i++) _session.Key(others[i], keys[i], true, true, taken: true);
+        for (var i = 0; i < 3; i++)
+            for (var c = 0; c < 3; c++)
+                Assert.Equal(i == c, _pads.All[i + 1].State.Has(expected[c]));
+        Assert.All(_pads.All.Skip(1), p => Assert.True(p.State.Has(PadControl.RT)));
+        Assert.Equal(default, _pads.All[0].State);
+
+        _session.KeyboardLost("green"); // one receiver drops out: only that player lets go, and comes back in place
+        Assert.Equal(default, _pads.All[2].State);
+        Assert.True(_pads.All[1].State.Has(PadControl.RT) && _pads.All[3].State.Has(PadControl.RT));
+        _session.KeyboardFound("green");
+        _session.Key(others[1], Keys.Up, true, true, taken: true);
+        Assert.True(_pads.All[2].State.Has(PadControl.RT));
+        Assert.Equal(4, _pads.All.Count);
     }
 
     private void GiveMouse(int player)

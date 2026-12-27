@@ -19,8 +19,6 @@ public static class Program
             return 1;
         }
         if (args is [DriverSwap.TakeArgument or DriverSwap.GiveBackArgument, var usb]) return DriverSwap.Run(args[0], usb);
-        if (args is [DriverSwap.BorrowArgument, var borrowed, var app, var name] && int.TryParse(app, out var appId))
-            return DriverSwap.RunBorrow(borrowed, appId, name);
         // A second copy would give every keyboard a second controller.
         using var single = new Mutex(true, "CouchKeys.SingleInstance", out var first);
         return first ? BuildAvaloniaApp().StartWithClassicDesktopLifetime(args) : 0;
