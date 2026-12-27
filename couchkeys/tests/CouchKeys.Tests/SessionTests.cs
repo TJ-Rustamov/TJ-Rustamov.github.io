@@ -379,6 +379,50 @@ public sealed class SessionTests
         Assert.Contains(PadControl.DpadDown, Pressed());
     }
 
+    [Fact]
+    public void Ctrl_F1_asks_once_and_only_after_both_are_let_go()
+    {
+        Join(Red, Blue);
+        var asked = new List<string>();
+        _session.SwitchPressed += asked.Add;
+        Down(Red, Keys.F1); // alone it is an ordinary key
+        Up(Red, Keys.F1);
+        Down(Blue, Keys.LeftCtrl); // two keyboards don't make one shortcut
+        Down(Red, Keys.F1);
+        Up(Red, Keys.F1);
+        Up(Blue, Keys.LeftCtrl);
+        Assert.Empty(asked);
+
+        Down(Red, Keys.RightCtrl);
+        Down(Red, Keys.F1);
+        Down(Red, Keys.F1); // auto-repeat
+        Up(Red, Keys.F1);
+        Assert.Empty(asked);
+        Up(Red, Keys.RightCtrl);
+        Assert.Equal(["red"], asked);
+
+        Down(Red, Keys.LeftCtrl);
+        Down(Red, Keys.F1);
+        _session.KeyboardLost("red"); // the releases never arrive
+        Down(Red, Keys.F1);
+        Up(Red, Keys.F1);
+        Assert.Single(asked);
+    }
+
+    [Fact]
+    public void A_players_own_copy_is_remembered_and_its_name_fits()
+    {
+        Join(Red, Blue);
+        _session.RenameProfile("Standard", new string('n', GameProfile.MaxNameLength));
+        var name = _session.SplitProfile(2);
+        Assert.True(name.Length <= GameProfile.MaxNameLength);
+        Assert.NotEqual(name, _session.SplitProfile(2));
+        _session.UseFor(2, name);
+        _session.Remove(2);
+        Join(Blue);
+        Assert.Equal(name, _session.Players[1]!.Profile);
+    }
+
     private void GiveMouse(int player)
     {
         _session.MouseButton(Mouse, Keys.MouseLeft, true);

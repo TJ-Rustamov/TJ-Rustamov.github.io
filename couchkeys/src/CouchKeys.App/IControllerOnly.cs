@@ -15,7 +15,13 @@ public interface IControllerOnly
 {
     ControllerOnlyState StateOf(string keyboardId);
 
-    /// <summary>It was the last keyboard that could type, so it is given back when the app closes.</summary>
+    /// <summary>
+    /// For the keyboard someone also types on: switches it back and forth. Does nothing on a keyboard that was taken for
+    /// good, so other players can't leave their controllers by accident.
+    /// </summary>
+    Task SwitchByKey(string keyboardId);
+
+    /// <summary>It is given back when the app closes, or with Ctrl+F1.</summary>
     bool IsBorrowed(string keyboardId) => false;
 
     /// <exception cref="InvalidOperationException">With a message for the player.</exception>

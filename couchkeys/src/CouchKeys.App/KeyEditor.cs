@@ -32,9 +32,10 @@ internal sealed class KeyEditor : Border
     private readonly TextBlock _speed = Look.Label("");
     private readonly Control _speedRow;
     private readonly CheckBox _menuKeys;
-    private readonly Button _delete;
+    private readonly Button _delete, _split;
     private readonly Dictionary<PadControl, Button> _keys = [];
     private string? _profile, _problem;
+    private int? _number;
     private bool _confirmDelete;
 
     public KeyEditor(Session session)
@@ -85,10 +86,15 @@ internal sealed class KeyEditor : Border
         }
 
         _delete = Look.Button("", Delete);
+        _split = Look.Button("", () =>
+        {
+            if (_number is { } number) Open(_session.SplitProfile(number), number: number);
+        });
+        ToolTip.SetTip(_split, "Makes a copy of these keys for this player. The others keep theirs.");
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top,
-            Children = { _delete, Look.Button("Save and close", Close, primary: true) },
+            Children = { _split, _delete, Look.Button("Save and close", Close, primary: true) },
         };
         DockPanel.SetDock(actions, Dock.Right);
         var head = new DockPanel { Children = { actions, new StackPanel { Spacing = 6, Children = { _name, _hint } } } };
@@ -108,11 +114,12 @@ internal sealed class KeyEditor : Border
 
     private bool SomeoneHasMouse => _session.Players.Any(p => p?.Mouse is not null);
 
-    public void Open(string profile, bool rename = false)
+    /// <param name="number">The player whose card this was opened from.</param>
+    public void Open(string profile, bool rename = false, int? number = null)
     {
         StopTyping();
         _session.Capture(profile, null);
-        (_profile, _problem, _confirmDelete) = (profile, null, false);
+        (_profile, _problem, _confirmDelete, _number) = (profile, null, false, number);
         _name.Text = profile;
         IsVisible = true;
         Refresh();
@@ -188,11 +195,15 @@ internal sealed class KeyEditor : Border
         var mouse = SomeoneHasMouse;
         var capturing = _session.Capturing?.Control;
         if (capturing is not null) _confirmDelete = false;
+        var players = _session.Players;
+        var users = players.Count(p => p?.Profile == _profile);
         _hint.Text = _problem ?? (capturing is null
-            ? "Click a key to change it. Changes are saved for everyone using this profile."
+            ? "Click a key to change it. Changes are saved" + (users > 1 ? $" for all {users} players using this profile." : ".")
             : "Press the new key on any keyboard" + (mouse ? ", or click a mouse button over an empty spot here." : "."));
         _hint.Foreground = _problem is null ? Look.Muted : Look.Players[1];
         _delete.Content = _confirmDelete ? "Really delete?" : "Delete";
+        _split.IsVisible = _number is { } number && players[number - 1]?.Profile == _profile && users > 1;
+        _split.Content = $"Change only player {_number}";
         _delete.IsVisible = _session.Profiles.Count > 1;
         _menuKeys.IsChecked = profile.MenuKeys;
         _speedRow.IsVisible = mouse;

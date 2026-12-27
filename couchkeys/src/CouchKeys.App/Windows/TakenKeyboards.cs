@@ -14,7 +14,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     private readonly Dictionary<string, Reader> _readers = []; // by device path
     private readonly Timer _scan;
     private readonly HashSet<string> _leaving = []; // being given back, so not to be reopened
-    private BorrowedKeyboard? _borrowed;
+    private readonly Dictionary<string, BorrowedKeyboard> _loans = []; // by USB instance
     private bool _disposed;
 
     public TakenKeyboards(Session session, InputListener listener)
@@ -36,47 +36,80 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     public bool IsBorrowed(string keyboardId)
     {
         lock (_readers)
-            return _borrowed is { Active: true } borrowed
-                && _readers.Values.Any(r => r.Keyboard.Id == keyboardId && r.Instance == borrowed.Instance);
+            return _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId) is { } reader
+                && LoanOf(reader.Instance) is { Held: true };
     }
 
-    public async Task Set(string keyboardId, bool on)
+    private BorrowedKeyboard? LoanOf(string instance) => _loans.GetValueOrDefault(instance) is { Active: true } loan ? loan : null;
+
+    public Task Set(string keyboardId, bool on) =>
+        on ? Take(keyboardId, forGood: _listener.AnotherKeyboardTypes(keyboardId)) : GiveBack(keyboardId);
+
+    public async Task SwitchByKey(string keyboardId)
     {
-        if (on)
+        switch (StateOf(keyboardId))
         {
-            if (_listener.UsbInstanceOf(keyboardId) is not { } usb) return;
-            if (_listener.AnotherKeyboardTypes(keyboardId))
-            {
-                await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+            case ControllerOnlyState.Unavailable:
+                throw new InvalidOperationException("Only USB keyboards can be controller-only.");
+            case ControllerOnlyState.On when !IsBorrowed(keyboardId):
                 return;
-            }
-            var borrowed = await BorrowedKeyboard.Take(usb);
-            BorrowedKeyboard? previous;
-            lock (_readers) (previous, _borrowed) = (_borrowed, borrowed);
-            previous?.Dispose();
-            return;
+            case ControllerOnlyState.On:
+                await GiveBack(keyboardId);
+                Beep(500, 150);
+                return;
+            default:
+                await Take(keyboardId, forGood: false);
+                Beep(1000, 150); // the app can't be seen during a game
+                return;
         }
+    }
+
+    private async Task Take(string keyboardId, bool forGood)
+    {
+        if (_listener.UsbInstanceOf(keyboardId) is not { } usb) return;
+        BorrowedKeyboard? loan, ended;
+        lock (_readers)
+        {
+            loan = LoanOf(usb);
+            if (loan is null && _loans.Remove(usb, out ended)) ended.Dispose();
+        }
+        if (loan is not null) await loan.Switch();
+        else if (forGood) await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+        else
+        {
+            loan = await BorrowedKeyboard.Take(usb);
+            bool late;
+            lock (_readers)
+            {
+                late = _disposed;
+                if (!late) _loans[usb] = loan;
+            }
+            if (late) loan.Dispose(); // the app closed meanwhile
+        }
+    }
+
+    private async Task GiveBack(string keyboardId)
+    {
         string? instance;
-        BorrowedKeyboard? mine = null;
+        BorrowedKeyboard? loan = null;
         lock (_readers)
         {
             var reader = _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId);
             instance = reader?.Instance;
-            if (instance is not null) _leaving.Add(instance);
-            if (instance is not null && _borrowed?.Instance == instance) (mine, _borrowed) = (_borrowed, null);
+            if (instance is not null)
+            {
+                _leaving.Add(instance);
+                loan = LoanOf(instance);
+            }
             reader?.Dispose(); // Windows can't change the driver while it is in use
         }
         if (instance is null) return;
         try
         {
-            if (mine is { Active: true }) await mine.GiveBack();
+            if (loan is { Held: true }) await loan.Switch();
             else await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance);
         }
-        finally
-        {
-            mine?.Dispose();
-            lock (_readers) _leaving.Remove(instance);
-        }
+        finally { lock (_readers) _leaving.Remove(instance); }
     }
 
     private void Scan()
@@ -109,7 +142,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             _disposed = true;
             foreach (var reader in _readers.Values) reader.Dispose();
         }
-        _borrowed?.Dispose();
+        foreach (var loan in _loans.Values) loan.Dispose();
     }
 
     private sealed class Reader : IDisposable
@@ -218,6 +251,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
         public ushort Value, Index, Length;
     }
 
+    [DllImport("kernel32")] private static extern bool Beep(uint frequency, uint milliseconds);
     [DllImport("kernel32", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
     [DllImport("winusb")] private static extern bool WinUsb_Initialize(SafeFileHandle file, out nint usb);

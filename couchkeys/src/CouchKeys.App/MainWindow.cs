@@ -92,7 +92,8 @@ public sealed class MainWindow : Window
         grid.Children.Add(_editor);
 
         var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. If one player's keys also move another player, " +
-            "click Controller-only on their card. No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
+            "click Controller-only on their card, or press Ctrl+F1 on your own keyboard to switch it back and forth. " +
+            "No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
         DockPanel.SetDock(block, Dock.Right);
@@ -120,10 +121,12 @@ public sealed class MainWindow : Window
             _editor.CancelCapture();
         };
         _session.Changed += QueueRefresh;
+        _session.SwitchPressed += OnSwitchPressed;
         if (_controllerOnly is not null) _controllerOnly.Changed += QueueRefresh;
         Closed += (_, _) =>
         {
             _session.Changed -= QueueRefresh;
+            _session.SwitchPressed -= OnSwitchPressed;
             if (_controllerOnly is not null) _controllerOnly.Changed -= QueueRefresh;
         };
         Refresh();
@@ -138,7 +141,7 @@ public sealed class MainWindow : Window
 
     private void Edit(int index)
     {
-        if (_session.Players[index] is { } player) _editor.Open(player.Profile);
+        if (_session.Players[index] is { } player) _editor.Open(player.Profile, number: index + 1);
     }
 
     private void ChooseForEveryone(string name)
@@ -158,18 +161,26 @@ public sealed class MainWindow : Window
         Dispatcher.UIThread.Post(() => _editor.Open(name, rename: true), DispatcherPriority.Background);
     }
 
-    private async Task ToggleControllerOnly(int index)
+    private Task ToggleControllerOnly(int index) =>
+        _controllerOnly is null || _session.Players[index] is not { } player ? Task.CompletedTask
+            : Switch(() => _controllerOnly.Set(player.Keyboard.Id, _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On));
+
+    private async Task Switch(Func<Task> change)
     {
-        if (_controllerOnly is null || _session.Players[index] is not { } player || _switching) return;
-        var on = _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On;
+        if (_switching) return;
         _switching = true;
         _keyboardProblem = null;
         Refresh();
-        try { await _controllerOnly.Set(player.Keyboard.Id, on); }
+        try { await change(); }
         catch (Exception e) { _keyboardProblem = e.Message; }
         _switching = false;
         Refresh();
     }
+
+    private void OnSwitchPressed(string keyboardId) => Dispatcher.UIThread.Post(async () =>
+    {
+        if (_controllerOnly is not null) await Switch(() => _controllerOnly.SwitchByKey(keyboardId));
+    });
 
     private void HideKeys()
     {
@@ -257,7 +268,7 @@ public sealed class MainWindow : Window
         _install.IsVisible = !DriverReady && !_installing;
         _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
             : _setupProblem ?? (!DriverReady ? "One-time setup: CouchKeys needs a free driver that adds virtual Xbox controllers."
-            : _switching ? "Switching that keyboard. Windows will ask for permission."
+            : _switching ? "Switching that keyboard. Windows may ask for permission."
             : _keyboardProblem is not null ? _keyboardProblem
             : _session.Error is { } error ? $"Something went wrong: {error}"
             : paused ? "Controllers are paused. Keyboards and mice work normally." : null);

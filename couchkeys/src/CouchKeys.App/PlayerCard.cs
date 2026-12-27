@@ -80,7 +80,7 @@ internal sealed class PlayerCard : Border
         _title.Foreground = joined || next ? _accent : Look.Muted;
         _status.Text = player switch
         {
-            { Connected: true } when borrowed => "Controller-only until CouchKeys closes: it can't type.",
+            { Connected: true } when borrowed => "Controller-only. Ctrl+F1 to type again.",
             { Connected: true } when only == ControllerOnlyState.On => "Controller-only: it can't type.",
             { Connected: false } => "Keyboard is asleep or off. Press a key to wake it.",
             { } => warning,

@@ -71,23 +71,31 @@ public static class DriverSwap
         return Borrow(appId, name, () => Run(TakeArgument, usbInstance), () => Run(GiveBackArgument, usbInstance));
     }
 
+    /// <summary>Takes the keyboard, then switches it each time the app asks, and always ends with it given back.</summary>
     public static int Borrow(int appId, string name, Func<int> take, Func<int> giveBack)
     {
         // Everything that can fail comes before the keyboard is touched.
-        using var taken = EventWaitHandle.OpenExisting(name + ".taken");
-        using var wanted = EventWaitHandle.OpenExisting(name + ".return");
+        using var done = EventWaitHandle.OpenExisting(name + ".done");
+        using var switchNow = EventWaitHandle.OpenExisting(name + ".switch");
+        using var quit = EventWaitHandle.OpenExisting(name + ".quit");
         using var app = Process.GetProcessById(appId);
         _ = app.SafeHandle; // keeps this process apart from a later one with the same number
-        var code = take();
-        if (code == RestartNeeded)
+        WaitHandle[] requests = [quit, switchNow];
+        for (var taken = false; ;)
         {
-            giveBack();
-            return NotFinished;
+            var code = taken ? giveBack() : take();
+            if (!taken && code == RestartNeeded)
+            {
+                giveBack();
+                return NotFinished;
+            }
+            if (code != 0) return code;
+            taken = !taken;
+            done.Set();
+            int request;
+            while ((request = WaitHandle.WaitAny(requests, 300)) == WaitHandle.WaitTimeout && !app.HasExited) { }
+            if (request != 1) return taken ? giveBack() : 0;
         }
-        if (code != 0) return code;
-        taken.Set();
-        while (!wanted.WaitOne(300) && !app.HasExited) { }
-        return giveBack();
     }
 
     private static int Take(string usbInstance)

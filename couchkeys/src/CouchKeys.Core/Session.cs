@@ -36,6 +36,8 @@ public sealed class Session : IDisposable
         public InputDevice? Mouse = mouse;
         public bool Connected = true;
         public bool Taken;
+        public readonly HashSet<int> SwitchKeys = []; // Ctrl and F1, while they are down
+        public bool Switching;
     }
 
     private readonly IPadFactory _pads;
@@ -59,6 +61,9 @@ public sealed class Session : IDisposable
     }
 
     public event Action? Changed;
+
+    /// <summary>Ctrl+F1 was pressed and let go on this player's keyboard (its id).</summary>
+    public event Action<string>? SwitchPressed;
 
     public IReadOnlyList<GameProfile> Profiles { get { lock (_lock) return [.. _profiles]; } }
 
@@ -89,9 +94,31 @@ public sealed class Session : IDisposable
     /// <param name="taken">The keyboard was taken from Windows, so games can't see its keys.</param>
     public void Key(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken = false)
     {
-        bool changed;
-        lock (_lock) changed = Guard(() => HandleKey(keyboard, key, down, mayJoin, taken));
+        bool changed, switched = false;
+        lock (_lock)
+        {
+            if (!_typing && _capturing is null && Find(keyboard.Id) is { } player && SwitchKey(player, key, down, out switched)) changed = false;
+            else changed = Guard(() => HandleKey(keyboard, key, down, mayJoin, taken));
+        }
         if (changed) Changed?.Invoke();
+        if (switched) SwitchPressed?.Invoke(keyboard.Id);
+    }
+
+    /// <returns>True when the key belongs to Ctrl+F1, and so must not press anything.</returns>
+    private static bool SwitchKey(Player player, int key, bool down, out bool switched)
+    {
+        switched = false;
+        if (key is not (Keys.LeftCtrl or Keys.RightCtrl or Keys.F1)) return false;
+        if (down) player.SwitchKeys.Add(key);
+        else player.SwitchKeys.Remove(key);
+        if (down && key == Keys.F1 && player.SwitchKeys.Count > 1) return player.Switching = true;
+        // Only once everything is let go: a keyboard that changes hands with a key down could leave it stuck.
+        if (player.Switching && player.SwitchKeys.Count == 0)
+        {
+            player.Switching = false;
+            switched = true;
+        }
+        return key == Keys.F1 && player.Switching || switched && key == Keys.F1;
     }
 
     private bool HandleKey(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken)
@@ -205,6 +232,8 @@ public sealed class Session : IDisposable
     {
         if (Find(id) is not { } player) return;
         player.Connected = false;
+        player.SwitchKeys.Clear();
+        player.Switching = false;
         Release(player);
     });
 
@@ -255,6 +284,28 @@ public sealed class Session : IDisposable
         {
             name = Names.Unique("New profile", _profiles.Select(p => p.Name));
             _profiles.Add(Profile(copyFrom) with { Name = name });
+            Save();
+        });
+        return name;
+    }
+
+    /// <summary>Gives one player their own copy of the profile they use, so changing it leaves the others alone.</summary>
+    /// <returns>The copy's name.</returns>
+    public string SplitProfile(int number)
+    {
+        var name = "";
+        Change(() =>
+        {
+            if (_players[number - 1] is not { } player) return;
+            var ending = $" - player {number}";
+            var start = player.Profile.Name;
+            // Room for the ending, and for a number after it.
+            start = start[..Math.Min(start.Length, GameProfile.MaxNameLength - ending.Length - 3)].TrimEnd();
+            name = Names.Unique(start + ending, _profiles.Select(p => p.Name));
+            var copy = player.Profile with { Name = name };
+            _profiles.Add(copy);
+            _keyboards[player.Keyboard.Id] = SettingsOf(player.Keyboard.Id) with { Profile = name };
+            Use(player, copy);
             Save();
         });
         return name;

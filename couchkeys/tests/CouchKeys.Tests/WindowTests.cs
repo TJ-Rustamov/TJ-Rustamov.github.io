@@ -30,6 +30,11 @@ public sealed class WindowTests
         public string? Problem;
         public bool Borrowed;
         public bool IsBorrowed(string id) => Borrowed && State == ControllerOnlyState.On && id == "red";
+        public Task SwitchByKey(string id)
+        {
+            Borrowed = true;
+            return Set(id, State != ControllerOnlyState.On);
+        }
         public event Action? Changed;
         public ControllerOnlyState StateOf(string id) => id == "red" ? State : ControllerOnlyState.Unavailable;
         public Task Set(string id, bool on)
@@ -267,9 +272,39 @@ public sealed class WindowTests
     {
         var window = Open(only: new FakeControllerOnly { Borrowed = true });
         Tap(Red, Keys.Space);
-        Click(window, "Controller-only");
-        Assert.Contains("Controller-only until CouchKeys closes: it can't type.", Texts(window));
+        void Shortcut()
+        {
+            foreach (var down in new[] { true, false })
+                foreach (var key in new[] { Keys.LeftCtrl, Keys.F1 }) _session.Key(Red, key, down, true);
+        }
+        Shortcut();
+        Assert.Contains("Controller-only. Ctrl+F1 to type again.", Texts(window));
         Shot(window, "14-borrowed");
+        Shortcut();
+        Assert.DoesNotContain("Controller-only. Ctrl+F1 to type again.", Texts(window));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void One_player_can_get_their_own_keys()
+    {
+        var window = Open();
+        Tap(Red, Keys.Space);
+        Tap(Blue, Keys.Space);
+        Texts(window);
+        var edit = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content as string == "Edit").ElementAt(1);
+        var at = edit.TranslatePoint(new Point(10, 10), window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Assert.Contains("Click a key to change it. Changes are saved for all 2 players using this profile.", Texts(window));
+        Shot(window, "15-split");
+        Click(window, "Change only player 1");
+        Assert.DoesNotContain("Change only player 1", Texts(window));
+        Assert.Equal(["Standard - player 1", "Standard"], _session.Players.Take(2).Select(p => p!.Profile));
+        _session.Capture("Standard - player 1", PadControl.B);
+        Tap(Red, Keys.Z);
+        Assert.Equal([Keys.Z], LayoutOf("Standard - player 1").KeysFor(PadControl.B));
+        Assert.DoesNotContain(Keys.Z, LayoutOf("Standard").KeysFor(PadControl.B));
         window.Close();
     }
 

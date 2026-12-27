@@ -15,6 +15,7 @@ player's card gives just that player something different, until the top one is u
 
 - **New:** choose **+ New profile** in a drop-down. It starts as a copy of the profile in use.
 - **Change:** click **Edit**. Click the name to rename it, or a key to replace it. Changes save as you make them.
+- **One player only:** click **Edit** on their card, then **Change only player 1** (or 2, 3, 4). They get their own copy.
 - **Delete:** the button is in the editor. Its players move to the profile at the top.
 
 It starts with Standard, Blur, WRC and F1. The last three are the same driving keys, ready to be changed. Profiles are
@@ -52,7 +53,9 @@ arrow keys do something unwanted while driving.
   - **Controller-only** (USB keyboards, any game): takes that keyboard away from Windows, so it exists only as a controller.
     It can't type until you click **Give back**, even after CouchKeys is closed or the PC restarts. Do this for every
     player, or the game will also use its own built-in keys for the one that is left. The last keyboard that can type is
-    only borrowed: it comes back by itself when CouchKeys closes. If the PC loses power first, open CouchKeys and click
+    only borrowed: it comes back by itself when CouchKeys closes. **Ctrl+F1** on your own keyboard borrows it and gives it
+    back, also during a game; Windows asks for permission only the first time. It does nothing on the other players'
+    controller-only keyboards. A high beep means controller, a low one means keyboard. If the PC loses power first, open CouchKeys and click
     **Give back** with the mouse; the sign-in screen has an on-screen keyboard under its accessibility button.
   - **Hide keys from game** (any keyboard, some games): set the game to borderless or windowed first. An invisible window
     catches keys and clicks. Esc or Alt+Tab stops it. The game must accept controllers while in the background.
