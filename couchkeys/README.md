@@ -50,7 +50,7 @@ arrow keys do something unwanted while driving.
 
 - **Everyone plays the same way.** A game mixes up all the keyboards Windows shows it, so CouchKeys leaves it just one:
   - The first keyboard to join stays normal and can type. While a program fills the whole screen, its keys go only to its
-    controller. Shortcuts with Alt, such as Alt+Tab, always work, and so does Ctrl+Alt+Del. **Pause controllers** lets it
+    controller, except Esc and F1 to F12, which stay normal keys unless the profile uses them. Shortcuts with Alt, such as Alt+Tab, always work, and so does Ctrl+Alt+Del. **Pause controllers** lets it
     type in full screen.
   - The other USB keyboards are taken away from Windows and are only controllers. They type again when CouchKeys closes.
     That is why it asks for administrator rights when it starts.

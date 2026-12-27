@@ -144,6 +144,16 @@ public sealed class Session : IDisposable
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Whether the first keyboard's key goes to the game as a normal key: Esc and F1 to F12, unless the profile uses them.
+    /// The rest stay hidden, because games have keys of their own for driving.
+    /// </summary>
+    public bool StaysNormal(string keyboardId, int key)
+    {
+        if (key is not (Keys.Esc or (>= Keys.F1 and <= Keys.F10) or Keys.F11 or Keys.F12)) return false;
+        lock (_lock) return Find(keyboardId)?.Profile.Layout.TryGet(key, out _) != true;
+    }
+
     private bool MustWait(Player player) => _waitingFor is { } wait && wait.Keyboard != player.Keyboard.Id;
 
     private void Follow(Player player)

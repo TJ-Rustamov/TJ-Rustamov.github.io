@@ -509,6 +509,19 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public void Esc_stays_a_normal_key_unless_the_profile_uses_it()
+    {
+        Join(Red);
+        Assert.True(_session.StaysNormal("red", Keys.Esc));
+        Assert.True(_session.StaysNormal("red", Keys.F11));
+        Assert.False(_session.StaysNormal("red", Keys.A));
+        Assert.False(_session.StaysNormal("red", Keys.Enter));
+        _session.Capture("Standard", PadControl.Back);
+        _session.AssignCaptured(Keys.Esc);
+        Assert.False(_session.StaysNormal("red", Keys.Esc));
+    }
+
+    [Fact]
     public void A_caught_key_ends_the_way_it_began_and_alt_always_works()
     {
         var keys = new KeyCatcher();

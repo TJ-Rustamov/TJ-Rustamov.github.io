@@ -152,6 +152,8 @@ public sealed class InputListener : IDisposable
         var keys = _down.GetOrAdd(device.Id, _ => []);
         if (down) keys[key] = true;
         else keys.TryRemove(key, out _);
+        // While a game is in front, the hook handles this keyboard. What still arrives here is a normal key, for the game only.
+        if (down && _catchFor?.Id == device.Id) return;
         // In front of this app no game is listening, so all keyboards show the same thing there.
         _session.Key(device, key, down, MayJoin, taken: MayJoin);
     }
@@ -244,7 +246,8 @@ public sealed class InputListener : IDisposable
         var typist = _catchFor;
         // Asked twice, because Alt+Tab is the way out of a game: the flag is not set in every case.
         var alt = (input.Flags & LLKHF_ALTDOWN) != 0 || GetAsyncKeyState(VK_MENU) < 0;
-        if (!_catcher.Catch(key, down, typist is not null, alt)) return false;
+        var catching = typist is not null && !_session.StaysNormal(typist.Id, key);
+        if (!_catcher.Catch(key, down, catching, alt)) return false;
         if (typist is not null) _lastTypist = typist;
         if (_lastTypist is not null) _session.Key(_lastTypist, key, down, mayJoin: false, taken: true);
         return true;
