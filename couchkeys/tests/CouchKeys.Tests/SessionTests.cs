@@ -380,37 +380,6 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public void A_keyboard_only_player_presses_nothing_and_keeps_everyones_place()
-    {
-        Join(Red, Blue);
-        GiveMouse(1);
-        Down(Red, Keys.Space);
-        _session.SetKeyboardOnly(1, true);
-        Assert.Equal(default, _pads.All[0].State); // let go
-        Up(Red, Keys.Space);
-        Down(Red, Keys.Space);
-        _session.MouseButton(Mouse, Keys.MouseLeft, true);
-        for (var i = 0; i < 20; i++) { _session.MouseMove(Mouse, 40, 0); _session.Tick(0.008); }
-        Assert.Equal(default, _pads.All[0].State);
-        Assert.False(_pads.All[0].Unplugged);
-        Down(Blue, Keys.Space);
-        Assert.True(_pads.All[1].State.Has(PadControl.A));
-
-        _session.Remove(1);
-        Join(Red);
-        Assert.True(_session.Players[0]!.KeyboardOnly); // remembered
-
-        _session.SetKeysHidden(true); // the game sees no keys now, so the controller is needed
-        Down(Red, Keys.Space);
-        Assert.True(_pads.All[2].State.Has(PadControl.A));
-        _session.SetKeysHidden(false);
-        Assert.Equal(default, _pads.All[2].State);
-        _session.SetKeyboardOnly(1, false);
-        Down(Red, Keys.Space);
-        Assert.True(_pads.All[2].State.Has(PadControl.A));
-    }
-
-    [Fact]
     public void A_players_own_copy_is_remembered_and_its_name_fits()
     {
         Join(Red, Blue);
@@ -425,17 +394,14 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public void One_keyboard_and_three_controllers_play_at_once_without_touching_each_other()
+    public void Four_keyboards_play_at_once_without_touching_each_other()
     {
         InputDevice[] others = [Blue, new("green", "Third"), new("yellow", "Fourth")];
         Join(Red);
-        _session.SetKeyboardOnly(1, true);
         _session.UseForEveryone("Blur");
         void All(int key, bool down)
         {
-            Down(Red, key);
-            foreach (var other in others) _session.Key(other, key, down, true, taken: true);
-            if (!down) Up(Red, key);
+            foreach (var other in others.Prepend(Red)) _session.Key(other, key, down, true, taken: true);
         }
         All(Keys.Space, true);
         All(Keys.Space, false);
@@ -449,8 +415,8 @@ public sealed class SessionTests
         for (var i = 0; i < 3; i++)
             for (var c = 0; c < 3; c++)
                 Assert.Equal(i == c, _pads.All[i + 1].State.Has(expected[c]));
-        Assert.All(_pads.All.Skip(1), p => Assert.True(p.State.Has(PadControl.RT)));
-        Assert.Equal(default, _pads.All[0].State);
+        Assert.All(_pads.All, p => Assert.True(p.State.Has(PadControl.RT)));
+        Assert.True(_pads.All[0].State.Has(PadControl.DpadUp)); // player 1 is no different from the rest
 
         _session.KeyboardLost("green"); // one receiver drops out: only that player lets go, and comes back in place
         Assert.Equal(default, _pads.All[2].State);
@@ -459,6 +425,53 @@ public sealed class SessionTests
         _session.Key(others[1], Keys.Up, true, true, taken: true);
         Assert.True(_pads.All[2].State.Has(PadControl.RT));
         Assert.Equal(4, _pads.All.Count);
+    }
+
+    [Fact]
+    public void Everyone_but_the_first_to_join_becomes_a_controller()
+    {
+        InputDevice green = new("green", "Third");
+        HashSet<string> taken = [], bluetooth = [];
+        string? Next() => Roles.NextToTake(_session.Players, taken.Contains, id => !bluetooth.Contains(id));
+        InputDevice? Typist() => Roles.Typist(_session.Players, taken.Contains);
+        Join(Blue);
+        Assert.Null(Next());
+        Assert.Equal(Blue, Typist());
+        Join(Red, green);
+        Assert.Null(Typist());
+        Assert.Equal("red", Next());
+        taken.Add("red");
+        Assert.Equal("green", Next());
+        taken.Add("green");
+        Assert.Null(Next());
+        Assert.Equal(Blue, Typist());
+        _session.KeyboardLost("blue"); // asleep: never take the last one, and there is nobody to catch keys for
+        Assert.Null(Next());
+        Assert.Null(Typist());
+        _session.KeyboardFound("blue");
+
+        taken.Clear();
+        bluetooth.Add("green"); // can't be taken, so the others are
+        Assert.Equal("blue", Next());
+        taken.UnionWith(["blue", "red"]);
+        Assert.Equal(green, Typist());
+        Assert.Null(Next());
+    }
+
+    [Fact]
+    public void A_caught_key_ends_the_way_it_began_and_alt_always_works()
+    {
+        var keys = new KeyCatcher();
+        Assert.False(keys.Catch(Keys.Up, true, catching: false, alt: false)); // pressed before the game came up
+        Assert.False(keys.Catch(Keys.Up, true, catching: true, alt: false)); // still held
+        Assert.False(keys.Catch(Keys.Up, false, catching: true, alt: false));
+        Assert.True(keys.Catch(Keys.Up, true, catching: true, alt: false));
+        Assert.False(keys.Catch(Keys.LeftAlt, true, catching: true, alt: true));
+        Assert.False(keys.Catch(Keys.Tab, true, catching: true, alt: true));
+        Assert.True(keys.Catch(Keys.Up, true, catching: false, alt: false)); // held while leaving the game
+        Assert.True(keys.Catch(Keys.Up, false, catching: false, alt: false));
+        Assert.False(keys.Catch(Keys.Tab, false, catching: false, alt: true));
+        Assert.False(keys.Catch(Keys.Up, true, catching: false, alt: false));
     }
 
     private void GiveMouse(int player)

@@ -4,9 +4,9 @@ Several keyboards and mice on one PC, each one its own Xbox controller. For couc
 
 1. Pair the keyboards with Windows as usual (Bluetooth, USB or a dongle).
 2. Open `CouchKeys.exe`. The first time, click **Install driver**.
-3. Each player presses any key on their keyboard. That's it: they have a controller.
+3. Each player presses any key on their keyboard. That's it: they have a controller. The first to press is player 1.
 4. Optional: a player who wants a mouse clicks **Add mouse** with that mouse.
-5. Pick the game's profile at the top, then start the game.
+5. Pick the game's profile at the top, then start the game in full screen.
 
 ## Profiles
 
@@ -42,29 +42,28 @@ Space is A, X or Backspace is B, Z is X, C is Y, Tab is Back.
 
 **Normal menu keys**, in the profile editor, makes menus work like on a normal keyboard: the arrow keys press the D-pad
 as well, Enter is A (select), and Esc or Backspace is B (back). If Enter is also Start, tap it to select and hold it for
-Start; Backspace works the same way for Back. It is on for Blur and WRC. It acts only on keyboards the game can't see
-(controller-only, or while keys are hidden), because a normal keyboard's keys already reach the game. The arrows
+Start; Backspace works the same way for Back. It is on for Blur and WRC. The arrows
 leave the D-pad alone while any other key is down. Turn it off if the
 arrow keys do something unwanted while driving.
 
 ## Good to know
 
-- **One player's keys also move another player?** The game is reading the normal key presses too. Two ways to stop it:
-  - **Controller-only** (USB keyboards, any game): takes that keyboard away from Windows, so it exists only as a controller.
-    It can't type until you click **Give back**, even after CouchKeys is closed or the PC restarts. Do this for every
-    player except one, who keeps a normal keyboard. CouchKeys never takes the last keyboard that can type.
-  - The player with the normal keyboard clicks **Keyboard only**. The game reads that keyboard itself, so CouchKeys stops
-    pressing controller buttons for it, and its keys are set in the game's own options. Their controller stays plugged in
-    but idle, so the other players keep their places.
-  - **Hide keys from game** (any keyboard, some games): set the game to borderless or windowed first. An invisible window
-    catches keys and clicks. Esc or Alt+Tab stops it. The game must accept controllers while in the background.
+- **Everyone plays the same way.** A game mixes up all the keyboards Windows shows it, so CouchKeys leaves it just one:
+  - The first keyboard to join stays normal and can type. While a program fills the whole screen, its keys go only to its
+    controller. Shortcuts with Alt, such as Alt+Tab, always work, and so does Ctrl+Alt+Del. **Pause controllers** lets it
+    type in full screen.
+  - The other USB keyboards are taken away from Windows and are only controllers. They type again when CouchKeys closes.
+    That is why it asks for administrator rights when it starts.
+  - Bluetooth keyboards can't be taken. One is fine: it becomes the one that types. With more, set the game to windowed
+    and use **Hide keys from game**, an invisible window that catches keys and clicks. Esc or Alt+Tab stops it. The game
+    must accept controllers while in the background.
+- **A keyboard doesn't type after a crash or power cut?** Open CouchKeys and close it again.
 - **Getting a keyboard back by hand:** Device Manager > Universal Serial Bus devices > right-click the keyboard (often
   "WinUsb Device") > Uninstall device, then unplug it and plug it back in.
 - There is no keyboard filter driver on purpose. The usual one (Interception) can leave a PC without a working keyboard
   after Bluetooth reconnects, and Windows 11 is phasing out the way it is signed.
 - Four players at most; that is the limit of Xbox controllers on Windows.
 - Two keyboards on one shared USB receiver can look like a single keyboard to Windows. Bluetooth has no such problem.
-- If the game runs as administrator, run CouchKeys as administrator too.
 - Some anti-cheat systems reject virtual controllers.
 - Keyboards join only while the CouchKeys window is in front. **Pause controllers** lets everyone type normally.
 
@@ -74,7 +73,7 @@ arrow keys do something unwanted while driving.
 | --- | --- |
 | `src/CouchKeys.Core` | Players, layouts, key and mouse mapping. No Windows code. |
 | `src/CouchKeys.App/Windows` | Raw Input (which device sent what), ViGEmBus (virtual Xbox 360 pads), driver setup |
-| `src/CouchKeys.App/Windows/DriverSwap.cs`, `TakenKeyboards.cs` | Controller-only: switches one USB keyboard to Microsoft's WinUSB driver and reads it directly |
+| `src/CouchKeys.App/Windows/DriverSwap.cs`, `TakenKeyboards.cs` | Switches USB keyboards to Microsoft's WinUSB driver and reads them directly |
 | `src/CouchKeys.App` | The Avalonia window |
 
 ViGEmBus is retired but still the standard driver for this. It sits behind `IPadFactory`, so it can be replaced.

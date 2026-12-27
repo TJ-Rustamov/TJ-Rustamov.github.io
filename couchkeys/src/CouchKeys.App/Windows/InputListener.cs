@@ -19,13 +19,17 @@ public sealed class InputListener : IDisposable
     private readonly TaskCompletionSource _started = new();
     private readonly Dictionary<nint, (InputDevice Device, bool IsMouse)> _devices = [];
     private readonly ConcurrentDictionary<string, string> _usb = []; // keyboards that can be taken, by id
-    private readonly ConcurrentDictionary<string, bool> _typed = [];
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<int, bool>> _down = []; // keys, by keyboard
+    private readonly KeyCatcher _catcher = new();
     // Native code holds these, so they must not be collected.
     private readonly WndProc _wndProc;
     private readonly HookProc _hookProc;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Timer _timer;
-    private nint _window;
+    private nint _window, _hook;
+    private volatile InputDevice? _catchFor; // the typist, while a game is in front
+    private InputDevice? _lastTypist; // so that keys held while leaving the game are let go
+    private int _ticks;
 
     public InputListener(Session session)
     {
@@ -47,8 +51,11 @@ public sealed class InputListener : IDisposable
     /// <summary>The USB interface of a connected keyboard that can be taken from Windows, or null.</summary>
     public string? UsbInstanceOf(string keyboardId) => _usb.GetValueOrDefault(keyboardId);
 
-    /// <summary>True when a different connected keyboard has been used, so taking this one leaves one that types.</summary>
-    public bool AnotherKeyboardTypes(string keyboardId) => _typed.Keys.Any(id => id != keyboardId);
+    /// <summary>No key of this keyboard is down. Taking it with a key down would leave that key stuck in Windows.</summary>
+    public bool IsIdle(string keyboardId) => !_down.TryGetValue(keyboardId, out var keys) || keys.IsEmpty;
+
+    /// <summary>Finds the player whose keys Windows can see, when there is exactly one.</summary>
+    public Func<InputDevice?>? FindTypist { get; set; }
 
     public void Dispose()
     {
@@ -59,7 +66,6 @@ public sealed class InputListener : IDisposable
 
     private void Run()
     {
-        nint hook = 0;
         try
         {
             var module = GetModuleHandle(null);
@@ -81,7 +87,7 @@ public sealed class InputListener : IDisposable
                 throw new Win32Exception();
 
             // Only a convenience: carry on if Windows refuses it.
-            hook = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, module, 0);
+            _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, module, 0);
             _started.SetResult();
         }
         catch (Exception e)
@@ -91,7 +97,7 @@ public sealed class InputListener : IDisposable
         }
 
         while (GetMessage(out var message, 0, 0, 0) > 0) DispatchMessage(ref message);
-        if (hook != 0) UnhookWindowsHookEx(hook);
+        if (_hook != 0) UnhookWindowsHookEx(_hook);
     }
 
     private nint OnMessage(nint window, uint message, nint wParam, nint lParam)
@@ -104,6 +110,12 @@ public sealed class InputListener : IDisposable
             case WM_INPUT_DEVICE_CHANGE:
                 if (wParam == GIDC_ARRIVAL) OnArrival(lParam);
                 else OnRemoval(lParam);
+                return 0;
+            case WM_REHOOK:
+                var old = _hook;
+                _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, GetModuleHandle(null), 0);
+                if (_hook == 0) _hook = old;
+                else if (old != 0) UnhookWindowsHookEx(old);
                 return 0;
             case WM_CLOSE:
                 DestroyWindow(window);
@@ -136,8 +148,12 @@ public sealed class InputListener : IDisposable
     private void OnKeyboard(InputDevice device, RAWKEYBOARD input)
     {
         if (ScanCodes.Decode(input.MakeCode, input.Flags, input.VKey) is not { } key) return;
-        _typed[device.Id] = true;
-        _session.Key(device, key, (input.Flags & RI_KEY_BREAK) == 0, MayJoin);
+        var down = (input.Flags & RI_KEY_BREAK) == 0;
+        var keys = _down.GetOrAdd(device.Id, _ => []);
+        if (down) keys[key] = true;
+        else keys.TryRemove(key, out _);
+        // In front of this app no game is listening, so all keyboards show the same thing there.
+        _session.Key(device, key, down, MayJoin, taken: MayJoin);
     }
 
     private void OnMouse(InputDevice device, RAWMOUSE input)
@@ -176,7 +192,7 @@ public sealed class InputListener : IDisposable
         else
         {
             _usb.TryRemove(gone.Device.Id, out _);
-            _typed.TryRemove(gone.Device.Id, out _);
+            _down.TryRemove(gone.Device.Id, out _);
             _session.KeyboardLost(gone.Device.Id);
         }
     }
@@ -190,18 +206,50 @@ public sealed class InputListener : IDisposable
             var seconds = _clock.Elapsed.TotalSeconds;
             _clock.Restart();
             _session.Tick(seconds);
+            if (_ticks++ % 12 != 0) return;
+            var typist = _session.Playing && GameWindow.IsInFront() ? FindTypist?.Invoke() : null;
+            // The newest hook is asked first. A game may add its own at any time, so this one is renewed now and then,
+            // which also brings it back if Windows dropped it.
+            if (typist is not null && (_catchFor is null || _ticks % 240 == 1)) PostMessage(_window, WM_REHOOK, 0, 0);
+            _catchFor = typist;
         }
         finally { Monitor.Exit(_clock); }
     }
 
     private nint OnHook(int code, nint wParam, nint lParam)
     {
-        if (code == 0 && BlockWindowsKey && (uint)Marshal.ReadInt32(lParam) is VK_LWIN or VK_RWIN
-            && wParam is WM_KEYDOWN or WM_SYSKEYDOWN && _session.Playing)
-            return 1;
+        if (code == 0)
+        {
+            var input = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            var down = wParam is WM_KEYDOWN or WM_SYSKEYDOWN;
+            if (input.VKey is VK_LWIN or VK_RWIN)
+            {
+                if (BlockWindowsKey && down && _session.Playing) return 1;
+            }
+            else if (CatchKey(input, down)) return 1;
+        }
         return CallNextHookEx(0, code, wParam, lParam);
     }
 
+    /// <summary>Sends the typist's key to their controller instead of the game. A blocked key makes no Raw Input either.</summary>
+    private bool CatchKey(KBDLLHOOKSTRUCT input, bool down)
+    {
+        var isMedia = input.VKey is >= 0xA6 and <= 0xB7;
+        if ((input.Flags & LLKHF_INJECTED) != 0 || isMedia || input.VKey == VK_SNAPSHOT || input.ScanCode is 0 or > 0xFF) return false;
+        // Hooks mark these two as extended keys, unlike Raw Input.
+        var extended = (input.Flags & LLKHF_EXTENDED) != 0 && input.VKey is not (VK_RSHIFT or VK_NUMLOCK);
+        if (ScanCodes.Decode((ushort)input.ScanCode, (ushort)(extended ? 2 : 0), (ushort)input.VKey) is not { } key) return false;
+        var typist = _catchFor;
+        // Asked twice, because Alt+Tab is the way out of a game: the flag is not set in every case.
+        var alt = (input.Flags & LLKHF_ALTDOWN) != 0 || GetAsyncKeyState(VK_MENU) < 0;
+        if (!_catcher.Catch(key, down, typist is not null, alt)) return false;
+        if (typist is not null) _lastTypist = typist;
+        if (_lastTypist is not null) _session.Key(_lastTypist, key, down, mayJoin: false, taken: true);
+        return true;
+    }
+
+    private const uint WM_REHOOK = 0x8001, LLKHF_EXTENDED = 1, LLKHF_INJECTED = 0x10, LLKHF_ALTDOWN = 0x20;
+    private const uint VK_RSHIFT = 0xA1, VK_MENU = 0x12, VK_NUMLOCK = 0x90, VK_SNAPSHOT = 0x2C;
     private const uint WM_DESTROY = 0x0002, WM_CLOSE = 0x0010, WM_INPUT_DEVICE_CHANGE = 0x00FE, WM_INPUT = 0x00FF;
     private const nint WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104;
     private const nint GIDC_ARRIVAL = 1, HWND_MESSAGE = -3;
@@ -270,6 +318,13 @@ public sealed class InputListener : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint VKey, ScanCode, Flags, Time;
+        public nint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct MSG
     {
         public nint Window;
@@ -294,6 +349,7 @@ public sealed class InputListener : IDisposable
     [DllImport("user32", SetLastError = true)] private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] devices, uint count, uint size);
     [DllImport("user32")] private static extern uint GetRawInputData(nint handle, uint command, out RAWINPUT data, ref uint size, uint headerSize);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint SetWindowsHookEx(int id, HookProc proc, nint module, uint thread);
+    [DllImport("user32")] private static extern short GetAsyncKeyState(uint key);
     [DllImport("user32")] private static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32")] private static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
 }

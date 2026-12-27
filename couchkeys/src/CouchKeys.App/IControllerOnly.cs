@@ -1,23 +1,23 @@
 namespace CouchKeys.App;
 
-public enum ControllerOnlyState
-{
-    /// <summary>Bluetooth, built in, or not a standard USB keyboard.</summary>
-    Unavailable,
-    Off,
-    On,
-}
-
 /// <summary>
-/// Takes a USB keyboard away from Windows, so no game can see it as a keyboard and it exists only as its controller.
+/// Takes USB keyboards away from Windows, so no game can see them as keyboards and they exist only as controllers. It does
+/// so by itself, for everyone who joins except the one player who keeps a normal keyboard.
 /// </summary>
 public interface IControllerOnly
 {
-    ControllerOnlyState StateOf(string keyboardId);
+    bool IsTaken(string keyboardId);
 
+    /// <summary>A keyboard is being switched right now.</summary>
+    bool Busy { get; }
+
+    /// <summary>Why the last switch failed, for the players.</summary>
+    string? Problem { get; }
+
+    /// <summary>Makes every keyboard normal again and takes no more. For when the app closes.</summary>
     /// <exception cref="InvalidOperationException">With a message for the player.</exception>
-    Task Set(string keyboardId, bool on);
+    Task GiveAllBack();
 
-    /// <summary>A state may have changed. Raised on any thread.</summary>
+    /// <summary>Something may have changed. Raised on any thread.</summary>
     event Action? Changed;
 }

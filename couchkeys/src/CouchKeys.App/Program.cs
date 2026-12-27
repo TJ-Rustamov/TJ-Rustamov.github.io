@@ -53,6 +53,7 @@ public sealed class CouchKeysApp : Application
         var session = new Session(pads, new ProfileStore(Path.Combine(folder, "profiles.json"), oldPath: Path.Combine(folder, "keyboards.json")));
         var listener = new InputListener(session);
         var taken = new TakenKeyboards(session, listener);
+        listener.FindTypist = () => Roles.Typist(session.Players, taken.IsTaken);
         var popups = new ShortcutPopups();
 
         var window = new MainWindow(session, ViGEmPads.DriverInstalled(), DriverSetup.Install, taken);

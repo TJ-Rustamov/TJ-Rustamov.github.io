@@ -22,8 +22,7 @@ public sealed class MainWindow : Window
     private readonly Button _install, _pause, _hide;
     private int _refreshQueued;
     private string? _setupProblem;
-    private string? _keyboardProblem;
-    private bool _installing, _switching;
+    private bool _installing, _closing, _givenBack;
 
     public MainWindow(Session session, bool driverReady, Func<Task> installDriver, IControllerOnly? controllerOnly = null)
     {
@@ -41,7 +40,7 @@ public sealed class MainWindow : Window
 
         _pause = Look.Button("", () => _session.SetPaused(!_session.Paused));
         _hide = Look.Button("Hide keys from game", HideKeys);
-        ToolTip.SetTip(_hide, "Use this when the game treats a player's keys as someone else's.");
+        ToolTip.SetTip(_hide, "For Bluetooth keyboards, when the game treats a player's keys as someone else's. The game must be windowed.");
         var block = new CheckBox { Content = "Block Windows key while playing", IsChecked = true, Focusable = false, Foreground = Look.Muted };
         block.IsCheckedChanged += (_, _) => BlockWindowsKeyChanged?.Invoke(block.IsChecked == true);
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { _hide, _pause } };
@@ -80,8 +79,7 @@ public sealed class MainWindow : Window
         for (var i = 0; i < _cards.Length; i++)
         {
             var index = i;
-            _cards[i] = new PlayerCard(i + 1, choice => _session.UseFor(index + 1, choice), () => CreateProfile(index + 1), () => Edit(index), () => ToggleMouse(index + 1),
-                async () => await ToggleControllerOnly(index), () => ToggleKeyboardOnly(index), () => _session.Remove(index + 1));
+            _cards[i] = new PlayerCard(i + 1, choice => _session.UseFor(index + 1, choice), () => CreateProfile(index + 1), () => Edit(index), () => ToggleMouse(index + 1), () => _session.Remove(index + 1));
             Grid.SetColumn(_cards[i], i % 2);
             Grid.SetRow(_cards[i], i / 2);
             grid.Children.Add(_cards[i]);
@@ -91,9 +89,8 @@ public sealed class MainWindow : Window
         Grid.SetRowSpan(_editor, 2);
         grid.Children.Add(_editor);
 
-        var tip = Look.Label("To give a player a mouse, click Add mouse with that mouse. If one player's keys also move another player, " +
-            "click Controller-only on their card. The one who keeps a normal keyboard clicks Keyboard only. " +
-            "No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
+        var tip = Look.Label("The first keyboard can still type; the others are only controllers until you close CouchKeys. Set the game to full screen, " +
+            "and use Alt+Tab to leave it. To give a player a mouse, click Add mouse with that mouse.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
         DockPanel.SetDock(block, Dock.Right);
@@ -159,23 +156,27 @@ public sealed class MainWindow : Window
         Dispatcher.UIThread.Post(() => _editor.Open(name, rename: true), DispatcherPriority.Background);
     }
 
-    private async Task ToggleControllerOnly(int index)
+    // Everyone's keyboard types again before the app goes away.
+    protected override async void OnClosing(WindowClosingEventArgs e)
     {
-        if (_controllerOnly is null || _session.Players[index] is not { } player || _switching) return;
-        var on = _controllerOnly.StateOf(player.Keyboard.Id) != ControllerOnlyState.On;
-        _switching = true;
-        _keyboardProblem = null;
+        base.OnClosing(e);
+        if (_controllerOnly is null || _givenBack || e.CloseReason == WindowCloseReason.OSShutdown) return;
+        e.Cancel = true;
+        if (_closing) return;
+        _closing = true;
         Refresh();
-        try { await _controllerOnly.Set(player.Keyboard.Id, on); }
-        catch (Exception e) { _keyboardProblem = e.Message; }
-        _switching = false;
-        Refresh();
-    }
-
-    private void ToggleKeyboardOnly(int index)
-    {
-        _keyboardProblem = null;
-        if (_session.Players[index] is { } player) _session.SetKeyboardOnly(index + 1, !player.KeyboardOnly);
+        try
+        {
+            await _controllerOnly.GiveAllBack();
+            _givenBack = true;
+            Close();
+        }
+        catch (Exception)
+        {
+            // The banner shows the problem; closing again goes through.
+            _givenBack = true;
+            Refresh();
+        }
     }
 
     private void HideKeys()
@@ -239,31 +240,32 @@ public sealed class MainWindow : Window
         var current = _session.CurrentProfile;
         _profile.Show(profiles, players.All(p => p is null || p.Profile == current) ? current : null);
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
-        var states = players.Select(p => p is not null && _controllerOnly is not null
-            ? _controllerOnly.StateOf(p.Keyboard.Id) : ControllerOnlyState.Unavailable).ToArray();
-        // Games give every normal keyboard to one player, so there should be just one.
-        bool IsNormal(int i) => players[i] is not null && states[i] != ControllerOnlyState.On;
-        var normal = Enumerable.Range(0, players.Count).Where(IsNormal).OrderBy(i => !players[i]!.KeyboardOnly).ToArray();
+        bool IsTaken(string id) => _controllerOnly?.IsTaken(id) == true;
+        // Games give every keyboard that Windows sees to one player, so there should be just one.
+        var normal = Roles.Normal(players, IsTaken);
         for (var i = 0; i < _cards.Length; i++)
         {
-            var warning = !IsNormal(i) ? CardWarning.None
-                : i != normal[0] ? CardWarning.MovesAnother
-                : !players[i]!.KeyboardOnly && states.Contains(ControllerOnlyState.On) ? CardWarning.PressesTwice
-                : CardWarning.None;
-            _cards[i].Show(players[i], i == next, states[i], warning, profiles);
+            var role = players[i] is not { Connected: true } player ? KeyboardRole.Unknown
+                : IsTaken(player.Keyboard.Id) ? KeyboardRole.Controller
+                : normal.Count == 1 ? KeyboardRole.Typist
+                : _controllerOnly?.Busy == true || player.Keyboard.Id == normal[0] ? KeyboardRole.Unknown
+                : KeyboardRole.Mixed;
+            _cards[i].Show(players[i], i == next, role, profiles);
         }
         _editor.Refresh();
 
         var paused = _session.Paused;
         _pause.Content = paused ? "Resume" : "Pause controllers";
         _pause.Classes.Set("primary", paused);
+        _hide.IsVisible = normal.Count > 1;
         _hide.IsEnabled = _session.Playing;
 
         _install.IsVisible = !DriverReady && !_installing;
         _bannerText.Text = _installing ? "Installing the controller driver. Windows will ask for permission."
             : _setupProblem ?? (!DriverReady ? "One-time setup: CouchKeys needs a free driver that adds virtual Xbox controllers."
-            : _switching ? "Switching that keyboard. Windows will ask for permission."
-            : _keyboardProblem is not null ? _keyboardProblem
+            : _closing && !_givenBack ? "Making the keyboards normal again. One moment."
+            : _controllerOnly?.Busy == true ? "Turning a keyboard into a controller. One moment."
+            : _controllerOnly?.Problem is { } problem ? problem
             : _session.Error is { } error ? $"Something went wrong: {error}"
             : paused ? "Controllers are paused. Keyboards and mice work normally." : null);
         _banner.IsVisible = _bannerText.Text is not null;

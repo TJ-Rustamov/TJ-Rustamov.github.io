@@ -26,8 +26,7 @@ public sealed record GameProfile(
 }
 
 /// <param name="Profile">Set only when this keyboard uses a different profile from everyone else.</param>
-/// <param name="KeyboardOnly">The game reads this keyboard itself, so its controller presses nothing.</param>
-public sealed record KeyboardSettings(string? Profile = null, InputDevice? Mouse = null, bool KeyboardOnly = false);
+public sealed record KeyboardSettings(string? Profile = null, InputDevice? Mouse = null);
 
 /// <summary>Everything that is remembered between runs.</summary>
 /// <param name="Current">The profile players use unless their keyboard has its own.</param>

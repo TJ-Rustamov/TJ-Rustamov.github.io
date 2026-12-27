@@ -26,17 +26,14 @@ public sealed class WindowTests
 
     private sealed class FakeControllerOnly : IControllerOnly
     {
-        public ControllerOnlyState State = ControllerOnlyState.Off;
-        public string? Problem;
+        public readonly HashSet<string> Taken = [];
+        public readonly TaskCompletionSource Returned = new();
+        public bool Busy { get; set; }
+        public string? Problem { get; set; }
         public event Action? Changed;
-        public ControllerOnlyState StateOf(string id) => id == "red" ? State : ControllerOnlyState.Unavailable;
-        public Task Set(string id, bool on)
-        {
-            if (Problem is not null) throw new InvalidOperationException(Problem);
-            State = on ? ControllerOnlyState.On : ControllerOnlyState.Off;
-            Changed?.Invoke();
-            return Task.CompletedTask;
-        }
+        public bool IsTaken(string id) => Taken.Contains(id);
+        public Task GiveAllBack() => Returned.Task;
+        public void Raise() => Changed?.Invoke();
     }
 
     private MainWindow Open(bool driver = true, Func<Task>? install = null, IControllerOnly? only = null)
@@ -226,59 +223,48 @@ public sealed class WindowTests
     }
 
     [AvaloniaFact]
-    public void A_usb_keyboard_can_become_controller_only_and_be_given_back()
+    public void The_first_keyboard_types_and_the_others_are_controllers()
     {
-        var only = new FakeControllerOnly { Problem = "Press a key on another keyboard first." };
+        var only = new FakeControllerOnly();
         var window = Open(only: only);
         Tap(Blue, Keys.Space);
-        Assert.DoesNotContain("Controller-only", Texts(window)); // Bluetooth
+        Assert.Contains("Keyboard. It can still type.", Texts(window));
+        Assert.DoesNotContain("Hide keys from game", Texts(window));
         Tap(Red, Keys.Space);
-        Click(window, "Controller-only");
-        Assert.Contains("Press a key on another keyboard first.", Texts(window));
+        only.Busy = true;
+        only.Raise();
+        Assert.Contains("Turning a keyboard into a controller. One moment.", Texts(window));
+        (only.Busy, only.Problem) = (false, "Windows said no.");
+        only.Raise();
+        Assert.Contains("Windows said no.", Texts(window));
+        Assert.Contains("These keys may also move another player.", Texts(window));
+        Assert.Contains("Hide keys from game", Texts(window));
         only.Problem = null;
-        Click(window, "Controller-only");
-        Assert.Contains("Controller-only: it can't type.", Texts(window));
-        Shot(window, "8-only");
-        Click(window, "Give back");
-        Assert.Contains("Controller-only", Texts(window));
+        only.Taken.Add("red");
+        only.Raise();
+        Assert.Contains("Keyboard. It can still type.", Texts(window));
+        Assert.Contains("Controller until you close CouchKeys.", Texts(window));
+        Shot(window, "17-auto");
+        only.Returned.SetResult();
         window.Close();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(window.IsVisible);
     }
 
     [AvaloniaFact]
-    public void A_second_normal_keyboard_gets_a_warning_until_it_is_controller_only()
+    public void Closing_waits_for_the_keyboards_but_never_blocks_for_good()
     {
-        const string warning = "These keys may also move player 1. Click Controller-only.";
-        var window = Open(only: new FakeControllerOnly());
-        Tap(Blue, Keys.Space);
-        Assert.DoesNotContain(warning, Texts(window));
-        Tap(Red, Keys.Space);
-        Assert.Contains(warning, Texts(window));
-        Shot(window, "12-warning");
-        Click(window, "Controller-only");
-        Assert.DoesNotContain(warning, Texts(window));
-        Assert.Contains("Keys may do two things. Click Keyboard only.", Texts(window)); // the one left, a Bluetooth one
+        var only = new FakeControllerOnly();
+        var window = Open(only: only);
         window.Close();
-    }
-
-    [AvaloniaFact]
-    public void The_player_with_the_normal_keyboard_is_told_to_use_keyboard_only()
-    {
-        const string warning = "Keys may do two things. Click Keyboard only.";
-        var window = Open(only: new FakeControllerOnly());
-        Tap(Blue, Keys.Space);
-        Tap(Red, Keys.Space);
-        Assert.DoesNotContain(warning, Texts(window));
-        Click(window, "Controller-only");
-        Assert.Contains(warning, Texts(window));
-        Shot(window, "14-twice");
-        Click(window, "Keyboard only");
-        Assert.True(_session.Players[0]!.KeyboardOnly);
-        Assert.DoesNotContain(warning, Texts(window));
-        Assert.Contains("Normal keyboard. Its keys are set in the game.", Texts(window));
-        Shot(window, "16-keyboard");
-        Click(window, "Use as controller");
-        Assert.False(_session.Players[0]!.KeyboardOnly);
+        Assert.True(window.IsVisible);
+        Assert.Contains("Making the keyboards normal again. One moment.", Texts(window));
+        only.Problem = "Unplug it.";
+        only.Returned.SetException(new InvalidOperationException("Unplug it."));
+        Assert.Contains("Unplug it.", Texts(window));
         window.Close();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(window.IsVisible);
     }
 
     [AvaloniaFact]
@@ -327,6 +313,7 @@ public sealed class WindowTests
     {
         var window = Open();
         Tap(Red, Keys.Space);
+        Tap(Blue, Keys.Space);
         Click(window, "Hide keys from game");
         Assert.Equal(WindowState.Minimized, window.WindowState);
         var shield = Shield.Current!;

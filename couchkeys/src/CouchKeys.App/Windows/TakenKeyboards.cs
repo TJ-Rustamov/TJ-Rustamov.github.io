@@ -13,7 +13,8 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     private readonly InputListener _listener;
     private readonly Dictionary<string, Reader> _readers = []; // by device path
     private readonly Timer _scan;
-    private readonly HashSet<string> _leaving = []; // being given back, so not to be reopened
+    private readonly HashSet<string> _failed = []; // USB instances Windows refused to switch
+    private volatile bool _closing;
     private bool _disposed;
 
     public TakenKeyboards(Session session, InputListener listener)
@@ -25,33 +26,60 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
 
     public event Action? Changed;
 
-    public ControllerOnlyState StateOf(string keyboardId)
+    public bool IsTaken(string keyboardId)
     {
-        lock (_readers)
-            if (_readers.Values.Any(r => r.Keyboard.Id == keyboardId)) return ControllerOnlyState.On;
-        return _listener.UsbInstanceOf(keyboardId) is null ? ControllerOnlyState.Unavailable : ControllerOnlyState.Off;
+        lock (_readers) return _readers.Values.Any(r => r.Keyboard.Id == keyboardId);
     }
 
-    public async Task Set(string keyboardId, bool on)
+    public bool Busy { get; private set; }
+    public string? Problem { get; private set; }
+
+    /// <summary>Takes the next keyboard that should not be a normal one, if any.</summary>
+    private async Task TakeNext()
     {
-        if (on)
-        {
-            if (!_listener.AnotherKeyboardTypes(keyboardId))
-                throw new InvalidOperationException("This is the last keyboard that can type, so it stays a normal keyboard. Click Keyboard only on its card instead.");
-            if (_listener.UsbInstanceOf(keyboardId) is { } usb) await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
-            return;
-        }
-        string? instance;
+        string usb;
         lock (_readers)
         {
-            var reader = _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId);
-            instance = reader?.Instance;
-            if (instance is not null) _leaving.Add(instance);
-            reader?.Dispose(); // Windows can't change the driver while it is in use
+            if (Busy || _closing || _disposed) return;
+            var id = Roles.NextToTake(_session.Players, IsTaken, k => _listener.UsbInstanceOf(k) is not null);
+            if (id is null || _listener.UsbInstanceOf(id) is not { } instance || !_listener.IsIdle(id) || _failed.Contains(instance)) return;
+            usb = instance;
+            Busy = true;
         }
-        if (instance is null) return;
-        try { await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance); }
-        finally { lock (_readers) _leaving.Remove(instance); }
+        Changed?.Invoke();
+        try
+        {
+            await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+            Problem = null;
+        }
+        catch (Exception e)
+        {
+            Problem = e.Message;
+            lock (_readers) _failed.Add(usb); // asking again every second would not help
+        }
+        Busy = false;
+        Changed?.Invoke();
+    }
+
+    public async Task GiveAllBack()
+    {
+        _closing = true;
+        while (Busy) await Task.Delay(50);
+        Busy = true;
+        Problem = null;
+        Changed?.Invoke();
+        string[] instances;
+        lock (_readers)
+        {
+            instances = DeviceInfo.PathsOf(DriverSwap.InterfaceId).Select(DeviceInfo.InstanceOf).OfType<string>().Distinct().ToArray();
+            foreach (var reader in _readers.Values) reader.Dispose(); // Windows can't change the driver while it is in use
+        }
+        foreach (var instance in instances)
+            try { await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance); }
+            catch (Exception e) { Problem = e.Message; }
+        Busy = false;
+        Changed?.Invoke();
+        if (Problem is not null) throw new InvalidOperationException(Problem);
     }
 
     private void Scan()
@@ -59,7 +87,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
         var changed = false;
         lock (_readers)
         {
-            if (_disposed) return;
+            if (_disposed || _closing) return;
             foreach (var (path, reader) in _readers.Where(r => r.Value.Ended).ToArray())
             {
                 _readers.Remove(path);
@@ -67,13 +95,14 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             }
             foreach (var path in DeviceInfo.PathsOf(DriverSwap.InterfaceId))
             {
-                if (_readers.ContainsKey(path) || DeviceInfo.InstanceOf(path) is not { } instance || _leaving.Contains(instance)
-                    || Reader.Open(path, _session) is not { } reader) continue;
+                if (_readers.ContainsKey(path) || Reader.Open(path, _session) is not { } reader) continue;
                 _readers[path] = reader;
+                Problem = null;
                 changed = true;
             }
         }
         if (changed) Changed?.Invoke();
+        _ = TakeNext();
     }
 
     public void Dispose()
