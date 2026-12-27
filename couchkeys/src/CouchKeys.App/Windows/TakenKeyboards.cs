@@ -144,7 +144,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             var buffer = new byte[Math.Max(packet, BootKeyboard.ReportLength)];
             while (!_stopping && WinUsb_ReadPipe(_usb, _pipe, buffer, (uint)buffer.Length, out var length, 0))
                 foreach (var (key, down) in decoder.Read(buffer.AsSpan(0, (int)length)))
-                    _session.Key(Keyboard, key, down, mayJoin: true); // it can't type, so every key is meant for a game
+                    _session.Key(Keyboard, key, down, mayJoin: true, taken: true); // it can't type, so every key is meant for a game
             lock (_file)
             {
                 _ended = true;

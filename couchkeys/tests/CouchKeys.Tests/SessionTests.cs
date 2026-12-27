@@ -223,6 +223,82 @@ public sealed class SessionTests
         Assert.NotNull(_session.Players[0]);
     }
 
+    [Fact]
+    public void Arrow_keys_move_menus_only_from_keyboards_the_game_cannot_see()
+    {
+        Join(Red, Blue);
+        _session.UseForEveryone("Blur");
+        Down(Red, Keys.Left);
+        _session.Key(Blue, Keys.Left, true, true, taken: true);
+        Assert.False(_pads.All[0].State.Has(PadControl.DpadLeft)); // the game gets this arrow key itself
+        Assert.True(_pads.All[1].State.Has(PadControl.DpadLeft));
+        Assert.All(_pads.All, p => Assert.Equal(-1f, p.State.LeftX)); // and both still steer
+        _session.Key(Blue, Keys.Left, false, true, taken: true);
+        Assert.Equal(default, _pads.All[1].State);
+
+        _session.SetKeysHidden(true);
+        Down(Red, Keys.Up);
+        Assert.True(_pads.All[0].State.Has(PadControl.DpadUp) && _pads.All[0].State.Has(PadControl.RT));
+        _session.SetKeysHidden(false);
+
+        _session.SetMenuArrows("Blur", false);
+        _session.Key(Blue, Keys.Up, true, true, taken: true);
+        Assert.False(_pads.All[1].State.Has(PadControl.DpadUp));
+        Assert.True(_pads.All[1].State.Has(PadControl.RT));
+    }
+
+    [Fact]
+    public void Menu_arrows_are_saved_and_added_to_profiles_from_version_5() => InFolder(folder =>
+    {
+        var path = Path.Combine(folder, "profiles.json");
+        var store = new ProfileStore(path);
+        store.Save(SavedData.New);
+        var text = File.ReadAllText(path);
+        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuArrows));
+        File.WriteAllText(path, System.Text.RegularExpressions.Regex.Replace(text, @",\s*""MenuArrows"": \w+", "").Replace("WRC", "Dirt"));
+        Assert.DoesNotContain("MenuArrows", File.ReadAllText(path));
+        Assert.Equal([false, true, true, false], store.Load().Profiles.Select(p => p.MenuArrows));
+        store.Save(store.Load() with { Profiles = [GameProfile.Starters[1] with { MenuArrows = false }] });
+        Assert.False(store.Load().Profiles[0].MenuArrows);
+    });
+
+    [Fact]
+    public void A_custom_driving_profile_from_version_5_gets_arrow_keys_in_menus() => InFolder(folder =>
+    {
+        // A real player's keys: the arrows drive, and the D-pad is on T S F H.
+        var path = Path.Combine(folder, "profiles.json");
+        var keys = new Dictionary<int, string>
+        {
+            [Keys.Left] = "LeftLeft", [Keys.Right] = "LeftRight", [Keys.Up] = "RT", [Keys.Down] = "LT",
+            [Keys.T] = "DpadUp", [Keys.S] = "DpadDown", [Keys.F] = "DpadLeft", [Keys.H] = "DpadRight",
+            [Keys.W] = "A", [Keys.D] = "B", [Keys.A] = "X", [Keys.Space] = "Y",
+        };
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Current = "My keys 2",
+            Profiles = new[] { new { Name = "My keys 2", Keys = keys, MouseSpeed = 5 } },
+            Keyboards = new { },
+        }));
+        var session = new Session(_pads, new ProfileStore(path));
+        session.Key(Red, Keys.W, true, true);
+        session.Key(Red, Keys.W, false, true);
+        foreach (var keyboard in new[] { Blue, new InputDevice("green", "Third") })
+        {
+            session.Key(keyboard, Keys.W, true, true, taken: true);
+            session.Key(keyboard, Keys.W, false, true, taken: true);
+            var pad = _pads.All[^1];
+            foreach (var (key, dpad) in new[] { (Keys.Up, PadControl.DpadUp), (Keys.Down, PadControl.DpadDown),
+                                                (Keys.Left, PadControl.DpadLeft), (Keys.Right, PadControl.DpadRight) })
+            {
+                session.Key(keyboard, key, true, true, taken: true);
+                Assert.True(pad.State.Has(dpad));
+                session.Key(keyboard, key, false, true, taken: true);
+                Assert.Equal(default, pad.State);
+            }
+            Assert.Equal(default, _pads.All[0].State); // player 1 never moves
+        }
+    });
+
     private void GiveMouse(int player)
     {
         _session.MouseButton(Mouse, Keys.MouseLeft, true);

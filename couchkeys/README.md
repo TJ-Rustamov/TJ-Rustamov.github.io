@@ -39,6 +39,10 @@ stays plugged in and the player carries on when it wakes.
 The driving profiles use the arrow keys instead: ↑ accelerates (RT), ↓ brakes (LT), ← → steer. W A S D is the D-pad,
 Space is A, X or Backspace is B, Z is X, C is Y, Tab is Back.
 
+**Arrow keys also move through menus**, in the profile editor, makes the arrow keys press the D-pad as well. It is on for
+Blur and WRC. It acts only on keyboards the game can't see (controller-only, or while keys are hidden), because a normal
+keyboard's arrow keys already reach the game. Turn it off if the arrow keys do something unwanted while driving.
+
 ## Good to know
 
 - **One player's keys also move another player?** The game is reading the normal key presses too. Two ways to stop it:

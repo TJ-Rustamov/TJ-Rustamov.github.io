@@ -245,6 +245,39 @@ public sealed class WindowTests
     }
 
     [AvaloniaFact]
+    public void A_second_normal_keyboard_gets_a_warning_until_it_is_controller_only()
+    {
+        const string warning = "These keys may also move player 1. Click Controller-only.";
+        var window = Open(only: new FakeControllerOnly());
+        Tap(Blue, Keys.Space);
+        Assert.DoesNotContain(warning, Texts(window));
+        Tap(Red, Keys.Space);
+        Assert.Contains(warning, Texts(window));
+        Shot(window, "12-warning");
+        Click(window, "Controller-only");
+        Assert.DoesNotContain(warning, Texts(window));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Menu_arrows_can_be_switched_in_the_editor()
+    {
+        var window = Open();
+        Pick(window, "Blur");
+        Click(window, "Edit");
+        var box = window.GetVisualDescendants().OfType<CheckBox>().First(b => b.IsEffectivelyVisible && $"{b.Content}".StartsWith("Arrow"));
+        Assert.True(box.IsChecked);
+        Shot(window, "13-arrows");
+        var at = box.TranslatePoint(new Point(10, box.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Texts(window);
+        Assert.False(_session.Profiles.Single(p => p.Name == "Blur").MenuArrows);
+        Assert.False(box.IsChecked);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void Hiding_keys_puts_a_window_in_front_until_Esc()
     {
         var window = Open();

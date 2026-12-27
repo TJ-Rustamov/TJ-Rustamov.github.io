@@ -174,8 +174,10 @@ public sealed class MainWindow : Window
     private void HideKeys()
     {
         var shield = new Shield(Screens.ScreenFromWindow(this) ?? Screens.Primary);
+        _session.SetKeysHidden(true);
         shield.Closed += (_, _) =>
         {
+            _session.SetKeysHidden(false);
             if (!shield.Stopped) return;
             WindowState = WindowState.Normal;
             Activate();
@@ -230,9 +232,15 @@ public sealed class MainWindow : Window
         var current = _session.CurrentProfile;
         _profile.Show(profiles, players.All(p => p is null || p.Profile == current) ? current : null);
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
-        for (var i = 0; i < _cards.Length; i++) _cards[i].Show(players[i], i == next,
-            players[i] is { } player && _controllerOnly is not null
-                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable, profiles);
+        var normalKeyboards = 0;
+        for (var i = 0; i < _cards.Length; i++)
+        {
+            var only = players[i] is { } player && _controllerOnly is not null
+                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable;
+            // Games give every normal keyboard to one player, so only the first may stay normal.
+            var alsoMovesPlayer1 = players[i] is not null && only != ControllerOnlyState.On && normalKeyboards++ > 0;
+            _cards[i].Show(players[i], i == next, only, alsoMovesPlayer1, profiles);
+        }
         _editor.Refresh();
 
         var paused = _session.Paused;

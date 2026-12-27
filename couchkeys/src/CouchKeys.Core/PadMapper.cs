@@ -10,6 +10,9 @@ public sealed class PadMapper(Layout layout)
     public Layout Layout { get; private set; } = layout;
     public PadState State { get; private set; }
 
+    /// <summary>Whether the arrow keys press the D-pad too, on top of what the layout gives them.</summary>
+    public bool MenuArrows { get; set; }
+
     /// <returns>True when the pad state changed.</returns>
     public bool Key(int key, bool down)
     {
@@ -48,6 +51,7 @@ public sealed class PadMapper(Layout layout)
         int lx = 0, ly = 0, rx = 0, ry = 0;
         foreach (var key in _held)
         {
+            if (MenuArrows && Arrow(key) is { } arrow) pressed |= 1u << (int)arrow;
             if (!Layout.TryGet(key, out var control)) continue;
             pressed |= 1u << (int)control;
             switch (control)
@@ -70,6 +74,13 @@ public sealed class PadMapper(Layout layout)
         State = next;
         return true;
     }
+
+    private static PadControl? Arrow(int key) => key switch
+    {
+        Keys.Up => PadControl.DpadUp, Keys.Down => PadControl.DpadDown,
+        Keys.Left => PadControl.DpadLeft, Keys.Right => PadControl.DpadRight,
+        _ => null,
+    };
 
     // A real stick moves in a circle, so a diagonal is about 0.71 on each axis.
     private static float Diagonal(int x, int y) => x != 0 && y != 0 ? 0.70710678f : 1f;

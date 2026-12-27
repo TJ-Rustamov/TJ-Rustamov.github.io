@@ -35,6 +35,7 @@ public sealed class Session : IDisposable
         public GameProfile Profile = profile;
         public InputDevice? Mouse = mouse;
         public bool Connected = true;
+        public bool Taken;
     }
 
     private readonly IPadFactory _pads;
@@ -44,7 +45,7 @@ public sealed class Session : IDisposable
     private readonly Dictionary<string, KeyboardSettings> _keyboards;
     private string _current;
     private (string Profile, PadControl Control)? _capturing;
-    private bool _typing;
+    private bool _typing, _keysHidden;
     private readonly Player?[] _players = new Player?[MaxPlayers];
     private InputDevice? _lastMouse;
     private bool _paused;
@@ -85,14 +86,15 @@ public sealed class Session : IDisposable
     }
 
     /// <param name="mayJoin">Whether a key press from an unknown keyboard claims a free slot.</param>
-    public void Key(InputDevice keyboard, int key, bool down, bool mayJoin)
+    /// <param name="taken">The keyboard was taken from Windows, so games can't see its keys.</param>
+    public void Key(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken = false)
     {
         bool changed;
-        lock (_lock) changed = Guard(() => HandleKey(keyboard, key, down, mayJoin));
+        lock (_lock) changed = Guard(() => HandleKey(keyboard, key, down, mayJoin, taken));
         if (changed) Changed?.Invoke();
     }
 
-    private bool HandleKey(InputDevice keyboard, int key, bool down, bool mayJoin)
+    private bool HandleKey(InputDevice keyboard, int key, bool down, bool mayJoin, bool taken)
     {
         if (_typing) return false;
         var player = Find(keyboard.Id);
@@ -106,11 +108,13 @@ public sealed class Session : IDisposable
 
         var woke = !player.Connected;
         player.Connected = true;
+        player.Taken = taken;
         return Press(player, key, down) || woke;
     }
 
     private bool Press(Player player, int key, bool down)
     {
+        player.Mapper.MenuArrows = player.Profile.MenuArrows && (player.Taken || _keysHidden);
         if (_paused || !player.Mapper.Key(key, down)) return false;
         player.Pad.Submit(player.Mapper.State);
         return true;
@@ -286,6 +290,19 @@ public sealed class Session : IDisposable
             if (settings.Profile == name) _keyboards[id] = settings with { Profile = null };
         foreach (var player in _players) if (player?.Profile.Name == name) Use(player, Profile(_current));
         Save();
+    });
+
+    public void SetMenuArrows(string name, bool on) => Change(() =>
+    {
+        var profile = Profile(name);
+        Replace(profile, profile with { MenuArrows = on });
+    });
+
+    /// <summary>Tells the session that no keyboard's normal keys reach the game for now.</summary>
+    public void SetKeysHidden(bool hidden) => Change(() =>
+    {
+        _keysHidden = hidden;
+        foreach (var player in _players) if (player is not null) Release(player);
     });
 
     public void SetMouseSpeed(string name, int speed) => Change(() =>
