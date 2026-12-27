@@ -14,6 +14,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
     private readonly Dictionary<string, Reader> _readers = []; // by device path
     private readonly Timer _scan;
     private readonly HashSet<string> _leaving = []; // being given back, so not to be reopened
+    private BorrowedKeyboard? _borrowed;
     private bool _disposed;
 
     public TakenKeyboards(Session session, InputListener listener)
@@ -32,26 +33,50 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
         return _listener.UsbInstanceOf(keyboardId) is null ? ControllerOnlyState.Unavailable : ControllerOnlyState.Off;
     }
 
+    public bool IsBorrowed(string keyboardId)
+    {
+        lock (_readers)
+            return _borrowed is { Active: true } borrowed
+                && _readers.Values.Any(r => r.Keyboard.Id == keyboardId && r.Instance == borrowed.Instance);
+    }
+
     public async Task Set(string keyboardId, bool on)
     {
         if (on)
         {
-            if (!_listener.AnotherKeyboardTypes(keyboardId))
-                throw new InvalidOperationException("Press a key on another keyboard first, so this PC always has one that can type.");
-            if (_listener.UsbInstanceOf(keyboardId) is { } usb) await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+            if (_listener.UsbInstanceOf(keyboardId) is not { } usb) return;
+            if (_listener.AnotherKeyboardTypes(keyboardId))
+            {
+                await DriverSwap.RunElevated(DriverSwap.TakeArgument, usb);
+                return;
+            }
+            var borrowed = await BorrowedKeyboard.Take(usb);
+            BorrowedKeyboard? previous;
+            lock (_readers) (previous, _borrowed) = (_borrowed, borrowed);
+            previous?.Dispose();
             return;
         }
         string? instance;
+        BorrowedKeyboard? mine = null;
         lock (_readers)
         {
             var reader = _readers.Values.FirstOrDefault(r => r.Keyboard.Id == keyboardId);
             instance = reader?.Instance;
             if (instance is not null) _leaving.Add(instance);
+            if (instance is not null && _borrowed?.Instance == instance) (mine, _borrowed) = (_borrowed, null);
             reader?.Dispose(); // Windows can't change the driver while it is in use
         }
         if (instance is null) return;
-        try { await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance); }
-        finally { lock (_readers) _leaving.Remove(instance); }
+        try
+        {
+            if (mine is { Active: true }) await mine.GiveBack();
+            else await DriverSwap.RunElevated(DriverSwap.GiveBackArgument, instance);
+        }
+        finally
+        {
+            mine?.Dispose();
+            lock (_readers) _leaving.Remove(instance);
+        }
     }
 
     private void Scan()
@@ -84,6 +109,7 @@ public sealed class TakenKeyboards : IControllerOnly, IDisposable
             _disposed = true;
             foreach (var reader in _readers.Values) reader.Dispose();
         }
+        _borrowed?.Dispose();
     }
 
     private sealed class Reader : IDisposable

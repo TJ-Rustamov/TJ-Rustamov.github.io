@@ -55,7 +55,7 @@ internal sealed class PlayerCard : Border
     }
 
     /// <param name="next">This is the slot the next keyboard will take.</param>
-    public void Show(PlayerView? player, bool next, ControllerOnlyState only, bool alsoMovesPlayer1, IReadOnlyList<GameProfile> profiles)
+    public void Show(PlayerView? player, bool next, ControllerOnlyState only, bool borrowed, string? warning, IReadOnlyList<GameProfile> profiles)
     {
         var joined = player is not null;
         Background = joined || next ? Look.Card : Brushes.Transparent;
@@ -74,17 +74,16 @@ internal sealed class PlayerCard : Border
         _keyboard.Text = player?.Mouse is { } mouse ? $"{player.Keyboard.Name}  +  {mouse.Name}" : player?.Keyboard.Name;
         _mouse.Content = player?.Mouse is null ? "Add mouse" : "Remove mouse";
         ToolTip.SetTip(_mouse, player?.Mouse is null ? "Click this with the mouse this player will use." : null);
-        _status.IsVisible = player is not { Connected: true } || only == ControllerOnlyState.On || alsoMovesPlayer1;
-        _status.Foreground = player is { Connected: true } && alsoMovesPlayer1 ? Look.Players[1] : Look.Muted;
-        _only.Classes.Set("primary", alsoMovesPlayer1);
+        _status.IsVisible = player is not { Connected: true } || only == ControllerOnlyState.On || warning is not null;
+        _status.Foreground = player is { Connected: true } && warning is not null ? Look.Players[1] : Look.Muted;
+        _only.Classes.Set("primary", warning is not null);
         _title.Foreground = joined || next ? _accent : Look.Muted;
         _status.Text = player switch
         {
+            { Connected: true } when borrowed => "Controller-only until CouchKeys closes: it can't type.",
             { Connected: true } when only == ControllerOnlyState.On => "Controller-only: it can't type.",
             { Connected: false } => "Keyboard is asleep or off. Press a key to wake it.",
-            { } when alsoMovesPlayer1 => only == ControllerOnlyState.Off
-                ? "These keys may also move player 1. Click Controller-only." : "These keys may also move player 1.",
-            { } => "",
+            { } => warning,
             null => next ? "Press any key on a keyboard to join." : "Open",
         };
     }

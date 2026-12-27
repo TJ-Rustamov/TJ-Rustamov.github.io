@@ -7,6 +7,8 @@ public sealed class PadMapper(Layout layout)
     private readonly List<int> _held = [];
     // How long Enter, Esc and Backspace have been down, for telling a tap from a hold.
     private readonly Dictionary<int, double> _heldFor = [];
+    // Arrow keys that are being used to drive, so they stay off the D-pad until they are pressed again.
+    private readonly HashSet<int> _driving = [];
     private (float X, float Y) _mouse;
 
     public Layout Layout { get; private set; } = layout;
@@ -26,8 +28,15 @@ public sealed class PadMapper(Layout layout)
             if (_held.Contains(key)) return false; // auto-repeat
             _held.Add(key);
             _heldFor[key] = 0;
+            // Menus are used one key at a time. With another key down this is driving, where an extra D-pad direction
+            // would do harm: accelerating with the up arrow would cancel D-pad down.
+            if (_held.Any(k => Arrow(k) is null)) _driving.UnionWith(_held);
         }
-        else if (!_held.Remove(key)) return false;
+        else
+        {
+            if (!_held.Remove(key)) return false;
+            _driving.Remove(key);
+        }
         return Update();
     }
 
@@ -49,6 +58,7 @@ public sealed class PadMapper(Layout layout)
     public bool Clear()
     {
         _held.Clear();
+        _driving.Clear();
         _mouse = default;
         return Update();
     }
@@ -65,7 +75,7 @@ public sealed class PadMapper(Layout layout)
         int lx = 0, ly = 0, rx = 0, ry = 0;
         foreach (var key in _held)
         {
-            if (MenuKeys && Arrow(key) is { } arrow) pressed |= 1u << (int)arrow;
+            if (MenuKeys && !_driving.Contains(key) && Arrow(key) is { } arrow) pressed |= 1u << (int)arrow;
             var bound = Layout.TryGet(key, out var control);
             // Enter and Back keys the player gave to another button, such as an accelerator, are left alone.
             if (MenuKeys && MenuButton(key) is { } button && (!bound

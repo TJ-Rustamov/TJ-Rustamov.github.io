@@ -232,14 +232,20 @@ public sealed class MainWindow : Window
         var current = _session.CurrentProfile;
         _profile.Show(profiles, players.All(p => p is null || p.Profile == current) ? current : null);
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
+        var states = players.Select(p => p is not null && _controllerOnly is not null
+            ? _controllerOnly.StateOf(p.Keyboard.Id) : ControllerOnlyState.Unavailable).ToArray();
         var normalKeyboards = 0;
         for (var i = 0; i < _cards.Length; i++)
         {
-            var only = players[i] is { } player && _controllerOnly is not null
-                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable;
-            // Games give every normal keyboard to one player, so only the first may stay normal.
-            var alsoMovesPlayer1 = players[i] is not null && only != ControllerOnlyState.On && normalKeyboards++ > 0;
-            _cards[i].Show(players[i], i == next, only, alsoMovesPlayer1, profiles);
+            var only = states[i];
+            string? warning = null;
+            // Games give every normal keyboard to one player, and use their own keys for it on top of the controller.
+            if (players[i] is not null && only != ControllerOnlyState.On)
+                warning = normalKeyboards++ > 0 ? "These keys may also move player 1."
+                    : states.Contains(ControllerOnlyState.On) ? "The game may also use its own keys here." : null;
+            if (warning is not null && only == ControllerOnlyState.Off) warning += " Click Controller-only.";
+            var borrowed = players[i] is { } player && _controllerOnly?.IsBorrowed(player.Keyboard.Id) == true;
+            _cards[i].Show(players[i], i == next, only, borrowed, warning, profiles);
         }
         _editor.Refresh();
 

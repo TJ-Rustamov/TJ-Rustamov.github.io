@@ -345,6 +345,40 @@ public sealed class SessionTests
         Assert.Empty(Pressed(1));
     }
 
+    [Fact]
+    public void Arrow_keys_that_drive_leave_the_dpad_to_other_keys()
+    {
+        _session.Capture("Blur", PadControl.DpadDown);
+        _session.Key(Blue, Keys.S, true, true, taken: true);
+        _session.Key(Blue, Keys.S, false, true, taken: true);
+        _session.Key(Blue, Keys.S, true, true, taken: true); // joins
+        _session.Key(Blue, Keys.S, false, true, taken: true);
+        _session.UseForEveryone("Blur");
+        void Taken(int key, bool down) => _session.Key(Blue, key, down, true, taken: true);
+        PadControl[] Pressed() => [.. Enum.GetValues<PadControl>().Where(c => _pads.All[0].State.Has(c)).Order()];
+        PadControl[] Set(params PadControl[] controls) => [.. controls.Order()];
+
+        Taken(Keys.Up, true);
+        Assert.Equal(Set(PadControl.RT, PadControl.DpadUp), Pressed());
+        Taken(Keys.Left, true);
+        Taken(Keys.S, true); // shoot backwards while accelerating and steering
+        Taken(Keys.Space, true);
+        Assert.Equal(Set(PadControl.RT, PadControl.LeftLeft, PadControl.DpadDown, PadControl.A), Pressed());
+        Taken(Keys.S, false);
+        Taken(Keys.Space, false);
+        Assert.Equal(Set(PadControl.RT, PadControl.LeftLeft), Pressed()); // no new D-pad press in the middle of a race
+        Taken(Keys.Up, false);
+        Taken(Keys.Left, false);
+
+        Taken(Keys.Space, true);
+        Taken(Keys.Down, true); // the other way round: shooting, then braking
+        Assert.Equal(Set(PadControl.A, PadControl.LT), Pressed());
+        Taken(Keys.Space, false);
+        Taken(Keys.Down, false);
+        Taken(Keys.Down, true); // menus work again
+        Assert.Contains(PadControl.DpadDown, Pressed());
+    }
+
     private void GiveMouse(int player)
     {
         _session.MouseButton(Mouse, Keys.MouseLeft, true);

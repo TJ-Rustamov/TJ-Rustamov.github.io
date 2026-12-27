@@ -15,6 +15,9 @@ public interface IControllerOnly
 {
     ControllerOnlyState StateOf(string keyboardId);
 
+    /// <summary>It was the last keyboard that could type, so it is given back when the app closes.</summary>
+    bool IsBorrowed(string keyboardId) => false;
+
     /// <exception cref="InvalidOperationException">With a message for the player.</exception>
     Task Set(string keyboardId, bool on);
 

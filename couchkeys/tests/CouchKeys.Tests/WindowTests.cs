@@ -28,6 +28,8 @@ public sealed class WindowTests
     {
         public ControllerOnlyState State = ControllerOnlyState.Off;
         public string? Problem;
+        public bool Borrowed;
+        public bool IsBorrowed(string id) => Borrowed && State == ControllerOnlyState.On && id == "red";
         public event Action? Changed;
         public ControllerOnlyState StateOf(string id) => id == "red" ? State : ControllerOnlyState.Unavailable;
         public Task Set(string id, bool on)
@@ -256,6 +258,18 @@ public sealed class WindowTests
         Shot(window, "12-warning");
         Click(window, "Controller-only");
         Assert.DoesNotContain(warning, Texts(window));
+        Assert.Contains("The game may also use its own keys here.", Texts(window)); // the one left, a Bluetooth one
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_last_typing_keyboard_says_it_comes_back()
+    {
+        var window = Open(only: new FakeControllerOnly { Borrowed = true });
+        Tap(Red, Keys.Space);
+        Click(window, "Controller-only");
+        Assert.Contains("Controller-only until CouchKeys closes: it can't type.", Texts(window));
+        Shot(window, "14-borrowed");
         window.Close();
     }
 
