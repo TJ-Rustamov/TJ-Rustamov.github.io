@@ -57,6 +57,8 @@ arrow keys do something unwanted while driving.
   - Bluetooth keyboards can't be taken. One is fine: it becomes the one that types. With more, set the game to windowed
     and use **Hide keys from game**, an invisible window that catches keys and clicks. Esc or Alt+Tab stops it. The game
     must accept controllers while in the background.
+- **Player 1 goes first in a new game.** Games make the first controller that presses a button the main player. So the
+  others do nothing until the first keyboard has started the game (A or Start) and moved in its menu.
 - **A keyboard doesn't type after a crash or power cut?** Open CouchKeys and close it again.
 - **Getting a keyboard back by hand:** Device Manager > Universal Serial Bus devices > right-click the keyboard (often
   "WinUsb Device") > Uninstall device, then unplug it and plug it back in.

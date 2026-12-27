@@ -207,7 +207,9 @@ public sealed class InputListener : IDisposable
             _clock.Restart();
             _session.Tick(seconds);
             if (_ticks++ % 12 != 0) return;
-            var typist = _session.Playing && GameWindow.IsInFront() ? FindTypist?.Invoke() : null;
+            var game = _session.Playing ? GameWindow.InFront() : null;
+            var typist = game is null ? null : FindTypist?.Invoke();
+            _session.LetLeaderInFirst(typist?.Id, game ?? 0);
             // The newest hook is asked first. A game may add its own at any time, so this one is renewed now and then,
             // which also brings it back if Windows dropped it.
             if (typist is not null && (_catchFor is null || _ticks % 240 == 1)) PostMessage(_window, WM_REHOOK, 0, 0);

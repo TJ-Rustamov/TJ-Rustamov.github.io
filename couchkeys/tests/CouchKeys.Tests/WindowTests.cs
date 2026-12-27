@@ -67,6 +67,8 @@ public sealed class WindowTests
     {
         if (Environment.GetEnvironmentVariable("COUCHKEYS_SHOTS") is not { } folder) return;
         Dispatcher.UIThread.RunJobs();
+        window.CaptureRenderedFrame(); // the first frame can still show the state before the last change
+        Dispatcher.UIThread.RunJobs();
         window.CaptureRenderedFrame()!.Save(Path.Combine(folder, name + ".png"));
     }
 

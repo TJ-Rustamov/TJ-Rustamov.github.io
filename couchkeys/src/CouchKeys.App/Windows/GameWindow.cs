@@ -13,18 +13,18 @@ internal static class GameWindow
         "Windows.UI.Core.CoreWindow", "Shell_TrayWnd",
     ];
 
-    /// <summary>Whether another program fills a whole screen and has the keyboard.</summary>
-    public static bool IsInFront()
+    /// <summary>The process that fills a whole screen and has the keyboard, or null. Never this app.</summary>
+    public static uint? InFront()
     {
         var window = GetForegroundWindow();
-        if (window == 0 || GetWindowThreadProcessId(window, out var process) == 0 || process == Environment.ProcessId) return false;
+        if (window == 0 || GetWindowThreadProcessId(window, out var process) == 0 || process == Environment.ProcessId) return null;
         var info = new MONITORINFO { Size = (uint)Marshal.SizeOf<MONITORINFO>() };
-        if (!GetWindowRect(window, out var area) || !GetMonitorInfo(MonitorFromWindow(window, 2), ref info)) return false;
+        if (!GetWindowRect(window, out var area) || !GetMonitorInfo(MonitorFromWindow(window, 2), ref info)) return null;
         var screen = info.Monitor;
-        if (area.Left > screen.Left || area.Top > screen.Top || area.Right < screen.Right || area.Bottom < screen.Bottom) return false;
+        if (area.Left > screen.Left || area.Top > screen.Top || area.Right < screen.Right || area.Bottom < screen.Bottom) return null;
         var name = new char[64];
         var length = GetClassName(window, name, name.Length);
-        return !Shell.Contains(new string(name, 0, length));
+        return Shell.Contains(new string(name, 0, length)) ? null : process;
     }
 
     [StructLayout(LayoutKind.Sequential)]

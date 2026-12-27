@@ -89,8 +89,8 @@ public sealed class MainWindow : Window
         Grid.SetRowSpan(_editor, 2);
         grid.Children.Add(_editor);
 
-        var tip = Look.Label("The first keyboard can still type; the others are only controllers until you close CouchKeys. Set the game to full screen, " +
-            "and use Alt+Tab to leave it. To give a player a mouse, click Add mouse with that mouse.", 13, Look.Muted);
+        var tip = Look.Label("The first keyboard can still type; the others are controllers until you close CouchKeys. Set the game to full screen, " +
+            "and use Alt+Tab to leave it. In a new game, player 1 presses Enter and moves in the menu first; then the others can play. To give a player a mouse, click Add mouse with that mouse.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
         DockPanel.SetDock(block, Dock.Right);

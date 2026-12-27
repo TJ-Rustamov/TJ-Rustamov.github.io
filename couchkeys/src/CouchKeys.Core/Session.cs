@@ -49,6 +49,9 @@ public sealed class Session : IDisposable
     private readonly Player?[] _players = new Player?[MaxPlayers];
     private InputDevice? _lastMouse;
     private bool _paused;
+    private readonly HashSet<uint> _entered = []; // games the leader is past the title screen of
+    private (string Keyboard, uint Game)? _waitingFor;
+    private bool _leaderStarted;
     private string? _error;
 
     public Session(IPadFactory pads, IProfileStore store)
@@ -115,9 +118,45 @@ public sealed class Session : IDisposable
     private bool Press(Player player, int key, bool down)
     {
         player.Mapper.MenuKeys = player.Profile.MenuKeys && (player.Taken || _keysHidden);
-        if (_paused || !player.Mapper.Key(key, down)) return false;
+        if (_paused || (down && MustWait(player)) || !player.Mapper.Key(key, down)) return false;
         player.Pad.Submit(player.Mapper.State);
+        Follow(player);
         return true;
+    }
+
+    /// <summary>
+    /// Games make the first controller that presses a button the main player. So in a game that just started, the others
+    /// do nothing until the leader has started it (A or Start) and then moved in its menu.
+    /// </summary>
+    /// <param name="keyboard">The leader's, or null when no game is in front.</param>
+    /// <param name="game">Tells one run of a game from another.</param>
+    public void LetLeaderInFirst(string? keyboard, uint game)
+    {
+        lock (_lock)
+        {
+            (string, uint)? wanted = keyboard is null || _entered.Contains(game) ? null : (keyboard, game);
+            if (wanted == _waitingFor) return;
+            // A look at another window halfway through the title screen starts this over, which is harmless.
+            (_waitingFor, _leaderStarted) = (wanted, false);
+            foreach (var player in _players)
+                if (player is not null && MustWait(player)) Guard(() => { Release(player); return true; });
+        }
+        Changed?.Invoke();
+    }
+
+    private bool MustWait(Player player) => _waitingFor is { } wait && wait.Keyboard != player.Keyboard.Id;
+
+    private void Follow(Player player)
+    {
+        if (_waitingFor is not { } wait || wait.Keyboard != player.Keyboard.Id) return;
+        var state = player.Mapper.State;
+        if (state.Has(PadControl.A) || state.Has(PadControl.Start)) _leaderStarted = true;
+        else if (_leaderStarted && (state.Has(PadControl.DpadUp) || state.Has(PadControl.DpadDown) || state.Has(PadControl.DpadLeft)
+            || state.Has(PadControl.DpadRight) || state.LeftX != 0 || state.LeftY != 0))
+        {
+            _entered.Add(wait.Game);
+            _waitingFor = null;
+        }
     }
 
     private bool Join(InputDevice keyboard)
@@ -153,7 +192,7 @@ public sealed class Session : IDisposable
     public void MouseMove(InputDevice mouse, int dx, int dy)
     {
         lock (_lock)
-            if (!_paused) OwnerOf(mouse.Id)?.Stick.Move(dx, dy);
+            if (!_paused && OwnerOf(mouse.Id) is { } player && !MustWait(player)) player.Stick.Move(dx, dy);
     }
 
     /// <summary>Advances mouse sticks and held keys. Call it about 60 times a second or more.</summary>
@@ -174,6 +213,7 @@ public sealed class Session : IDisposable
                     }
                     if (!moved) return false;
                     player.Pad.Submit(player.Mapper.State);
+                    Follow(player);
                     return true;
                 });
             }

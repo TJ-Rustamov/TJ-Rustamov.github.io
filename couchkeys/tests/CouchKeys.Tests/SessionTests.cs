@@ -459,6 +459,56 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public void In_a_new_game_the_others_wait_until_the_leader_is_in_the_menu()
+    {
+        Join(Red, Blue);
+        bool BlueWorks()
+        {
+            Down(Blue, Keys.K);
+            var works = _pads.All[1].State.Has(PadControl.A);
+            Up(Blue, Keys.K);
+            return works;
+        }
+        Assert.True(BlueWorks());
+        Down(Blue, Keys.K);
+        _session.LetLeaderInFirst("red", 7);
+        Assert.Equal(default, _pads.All[1].State); // let go, not stuck
+        Up(Blue, Keys.K);
+        Assert.False(BlueWorks());
+        Down(Red, Keys.W); // moving before the game has started means nothing
+        Up(Red, Keys.W);
+        Down(Red, Keys.Enter);
+        Up(Red, Keys.Enter);
+        Assert.False(BlueWorks());
+        Down(Red, Keys.W);
+        Up(Red, Keys.W);
+        Assert.True(BlueWorks());
+        _session.LetLeaderInFirst(null, 0);
+        _session.LetLeaderInFirst("red", 7); // back from Alt+Tab
+        Assert.True(BlueWorks());
+        _session.LetLeaderInFirst("red", 8); // another game
+        Assert.False(BlueWorks());
+        _session.LetLeaderInFirst(null, 0); // left it, or the leader's keyboard is gone
+        Assert.True(BlueWorks());
+    }
+
+    [Fact]
+    public void The_leader_gets_in_with_normal_menu_keys_too()
+    {
+        _session.UseForEveryone("Blur");
+        Join(Red, Blue);
+        _session.LetLeaderInFirst("red", 7);
+        foreach (var key in new[] { Keys.Enter, Keys.Down })
+        {
+            _session.Key(Red, key, true, false, taken: true);
+            _session.Key(Red, key, false, false, taken: true);
+            for (var i = 0; i < 40; i++) _session.Tick(0.01);
+        }
+        _session.Key(Blue, Keys.Up, true, false, taken: true);
+        Assert.True(_pads.All[1].State.Has(PadControl.RT));
+    }
+
+    [Fact]
     public void A_caught_key_ends_the_way_it_began_and_alt_always_works()
     {
         var keys = new KeyCatcher();
