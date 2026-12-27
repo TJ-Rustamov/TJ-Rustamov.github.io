@@ -97,23 +97,105 @@ public sealed class SessionTests
         Assert.True(_pads.All[0].State.Has(PadControl.A));
     }
 
+    private Layout LayoutOf(string profile) => _session.Profiles.Single(p => p.Name == profile).Layout;
+
     [Fact]
-    public void Rebinding_takes_the_key_only_from_that_players_keyboard_and_saves_it()
+    public void Changing_a_key_changes_the_profile_for_everyone_using_it_and_saves_it()
     {
         Join(Red, Blue);
-        _session.Capture(1, PadControl.B);
-        Down(Blue, Keys.Z);
-        Assert.Equal(PadControl.B, _session.Players[0]!.Capturing);
-        Down(Red, Keys.W);
-        Up(Red, Keys.W);
-        Assert.Null(_session.Players[0]!.Capturing);
-        Assert.Equal(default, _pads.All[0].State);
+        _session.Capture("Standard", PadControl.B);
+        Down(Blue, Keys.W); // any keyboard may choose
+        Up(Blue, Keys.W);
+        Assert.Null(_session.Capturing);
+        Assert.Equal(default, _pads.All[1].State);
 
         Down(Red, Keys.W);
         Assert.True(_pads.All[0].State.Has(PadControl.B));
         Assert.Equal(0f, _pads.All[0].State.LeftY);
-        Assert.Equal([Keys.W], _store.Saved["red"].Layout.KeysFor(PadControl.B));
-        Assert.DoesNotContain("blue", _store.Saved.Keys);
+        Assert.Equal([Keys.W], _store.Data.Profiles[0].Layout.KeysFor(PadControl.B));
+        Assert.True(LayoutOf("WRC").SameAs(LayoutOf("F1"))); // others are untouched
+        Assert.DoesNotContain(Keys.W, LayoutOf("WRC").KeysFor(PadControl.B));
+    }
+
+    [Fact]
+    public void Choosing_a_key_never_adds_a_player_and_ignores_typing_elsewhere()
+    {
+        _session.Capture("Blur", PadControl.Y);
+        Down(Red, Keys.Z, mayJoin: false);
+        Assert.NotNull(_session.Capturing);
+        Down(Red, Keys.Z);
+        Assert.Equal([Keys.Z], LayoutOf("Blur").KeysFor(PadControl.Y));
+        Assert.Empty(_pads.All);
+    }
+
+    [Fact]
+    public void One_choice_switches_everyone_and_whoever_joins_later()
+    {
+        Join(Red);
+        _session.UseForEveryone("Blur");
+        Join(Blue);
+        Down(Red, Keys.Up);
+        Down(Blue, Keys.Up);
+        Assert.All(_pads.All, p => Assert.True(p.State.Has(PadControl.RT)));
+        _session.UseForEveryone("Standard"); // while keys are held
+        Assert.All(_pads.All, p => Assert.Equal(default, p.State));
+        Assert.Equal("Standard", new Session(_pads, _store).CurrentProfile);
+    }
+
+    [Fact]
+    public void A_player_can_differ_until_everyone_is_switched()
+    {
+        Join(Red, Blue);
+        _session.UseFor(2, "F1");
+        Assert.Equal(["Standard", "F1"], _session.Players.Take(2).Select(p => p!.Profile));
+        _session.Remove(2);
+        Join(Blue);
+        Assert.Equal("F1", _session.Players[1]!.Profile); // remembered
+        _session.UseForEveryone("WRC");
+        _session.Remove(2);
+        Join(Blue);
+        Assert.Equal("WRC", _session.Players[1]!.Profile);
+    }
+
+    [Fact]
+    public void Profiles_can_be_added_renamed_and_deleted()
+    {
+        Join(Red, Blue);
+        var added = _session.AddProfile("Blur");
+        Assert.Equal("New profile 2", _session.AddProfile("Blur"));
+        _session.UseFor(2, added);
+        Assert.Null(_session.RenameProfile(added, "  Dirt Rally "));
+        Assert.Equal("Dirt Rally", _session.Players[1]!.Profile);
+        Assert.Equal("Dirt Rally", _store.Data.Keyboards["blue"].Profile);
+        Assert.True(LayoutOf("Dirt Rally").SameAs(Layout.Driving));
+
+        Assert.NotNull(_session.RenameProfile("Dirt Rally", "blur"));
+        Assert.NotNull(_session.RenameProfile("Dirt Rally", " "));
+        Assert.NotNull(_session.RenameProfile("Dirt Rally", new string('x', 31)));
+        Assert.Null(_session.RenameProfile("Blur", "BLUR")); // only the capitals change
+
+        _session.DeleteProfile("Dirt Rally");
+        Assert.Equal("Standard", _session.Players[1]!.Profile);
+        foreach (var profile in _session.Profiles) _session.DeleteProfile(profile.Name);
+        var last = Assert.Single(_session.Profiles).Name;
+        Assert.Equal(last, _session.CurrentProfile);
+        Assert.All(_session.Players.Take(2), p => Assert.Equal(last, p!.Profile));
+    }
+
+    [Fact]
+    public void Typing_a_name_neither_moves_nor_adds_players()
+    {
+        Join(Red);
+        Down(Red, Keys.W);
+        _session.SetTyping(true);
+        Assert.Equal(default, _pads.All[0].State);
+        Down(Red, Keys.D);
+        Join(Blue);
+        Assert.Equal(default, _pads.All.Single().State);
+        _session.SetTyping(false);
+        Up(Red, Keys.D);
+        Down(Red, Keys.D);
+        Assert.Equal(1f, _pads.All[0].State.LeftX);
     }
 
     [Fact]
@@ -210,24 +292,14 @@ public sealed class SessionTests
     {
         Join(Red);
         GiveMouse(1);
-        _session.Capture(1, PadControl.RT);
+        _session.Capture("Standard", PadControl.RT);
         Down(Red, Keys.Z);
-        Assert.Equal([Keys.Z, Keys.MouseLeft], _session.Players[0]!.Layout.KeysFor(PadControl.RT).Order());
-        _session.Capture(1, PadControl.RT);
+        Assert.Equal([Keys.Z, Keys.MouseLeft], LayoutOf("Standard").KeysFor(PadControl.RT).Order());
+        _session.Capture("Standard", PadControl.RT);
         _session.MouseButton(Mouse, Keys.MouseLeft, true); // may be a click on Cancel or Done
-        Assert.Equal(PadControl.RT, _session.Players[0]!.Capturing);
+        Assert.Equal(PadControl.RT, _session.Capturing?.Control);
         _session.MouseButton(Mouse, Keys.MouseBack, true);
-        Assert.Equal([Keys.Z, Keys.MouseBack], _session.Players[0]!.Layout.KeysFor(PadControl.RT).Order());
-    }
-
-    [Fact]
-    public void The_second_player_layout_avoids_the_usual_keyboard_player_keys()
-    {
-        int[] usual = [Keys.W, Keys.A, Keys.S, Keys.D, Keys.Q, Keys.E, Keys.Up, Keys.Down, Keys.Left, Keys.Right,
-            Keys.Space, Keys.Enter, Keys.Esc, Keys.Backspace, Keys.Tab, Keys.LeftShift];
-        Assert.Empty(Layout.SecondPlayer.Bindings.Keys.Intersect(usual));
-        Assert.Equal("ITF", string.Concat(new[] { PadControl.LeftUp, PadControl.RT, PadControl.A }
-            .Select(c => Keys.Name(Layout.SecondPlayer.KeysFor(c).First(k => !Keys.IsMouse(k))))));
+        Assert.Equal([Keys.Z, Keys.MouseBack], LayoutOf("Standard").KeysFor(PadControl.RT).Order());
     }
 
     [Fact]
@@ -261,37 +333,77 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public void Presets_cover_every_control()
+    public void Starter_profiles_cover_every_control()
     {
-        // Racing gives its triggers to W and S, so it is included here too.
-        foreach (var preset in Layout.Presets)
-            Assert.Empty(Enum.GetValues<PadControl>().Except(preset.Bindings.Values));
+        foreach (var profile in GameProfile.Starters)
+            Assert.Empty(Enum.GetValues<PadControl>().Except(profile.Layout.Bindings.Values));
+    }
+
+    private static void InFolder(Action<string> test)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try { test(folder.FullName); }
+        finally { folder.Delete(true); }
     }
 
     [Fact]
-    public void Layouts_survive_a_restart_and_a_damaged_file_does_not_crash()
+    public void Profiles_survive_a_restart_and_a_damaged_file_does_not_crash() => InFolder(folder =>
     {
-        var folder = Directory.CreateTempSubdirectory();
-        try
-        {
-            var path = Path.Combine(folder.FullName, "new", "keyboards.json");
-            var store = new ProfileStore(path);
-            store.Save("red", new Profile(Layout.Standard.Rebind(PadControl.Y, Keys.Z), Mouse, 8));
-            store.Save("blue", new Profile(Layout.Racing));
+        var path = Path.Combine(folder, "new", "profiles.json");
+        var session = new Session(_pads, new ProfileStore(path));
+        session.Key(Red, Keys.Space, true, true);
+        session.MouseButton(Mouse, Keys.MouseLeft, true);
+        session.AddClickedMouse(1);
+        session.RenameProfile("F1", "Formula 1");
+        session.UseForEveryone("WRC");
+        session.UseFor(1, "Formula 1");
+        session.SetMouseSpeed("Formula 1", 8);
+        session.Capture("Formula 1", PadControl.Y);
+        session.Key(Red, Keys.P, true, true);
 
-            var reopened = new ProfileStore(path);
-            Assert.Equal([Keys.Z], reopened.Load("red")!.Layout.KeysFor(PadControl.Y));
-            Assert.Equal(Mouse, reopened.Load("red")!.Mouse);
-            Assert.Equal(8, reopened.Load("red")!.MouseSpeed);
-            Assert.Equal("Racing", reopened.Load("blue")!.Layout.Name);
-            Assert.Null(reopened.Load("green"));
+        var again = new ProfileStore(path).Load();
+        Assert.Equal("WRC", again.Current);
+        Assert.Equal(["Standard", "Blur", "WRC", "Formula 1"], again.Profiles.Select(p => p.Name));
+        Assert.Equal([Keys.P], again.Profiles[3].Layout.KeysFor(PadControl.Y));
+        Assert.Equal(8, again.Profiles[3].MouseSpeed);
+        Assert.Equal(new KeyboardSettings("Formula 1", Mouse), again.Keyboards["red"]);
 
-            File.WriteAllText(path, "{ nope");
-            Assert.Null(new ProfileStore(path).Load("red"));
-            Assert.True(File.Exists(path + ".broken"));
-        }
-        finally { folder.Delete(true); }
-    }
+        File.WriteAllText(path, """{"Current":"gone","Profiles":[{"Name":"Only","Keys":{},"MouseSpeed":99}],"Keyboards":{"red":{"Profile":"gone"}}}""");
+        var odd = new ProfileStore(path).Load();
+        Assert.Equal("Only", odd.Current);
+        Assert.Equal(MouseStick.DefaultSpeed, odd.Profiles[0].MouseSpeed);
+        Assert.Null(odd.Keyboards["red"].Profile);
+
+        File.WriteAllText(path, "{ nope");
+        Assert.Equal(4, new ProfileStore(path).Load().Profiles.Count);
+        Assert.True(File.Exists(path + ".broken"));
+    });
+
+    [Fact]
+    public void Keys_from_before_profiles_are_carried_over() => InFolder(folder =>
+    {
+        // Exactly what version 4 wrote.
+        var old = Path.Combine(folder, "keyboards.json");
+        File.WriteAllText(old, """
+            {
+              "red": { "Layout": "Custom", "Bindings": { "17": "B", "512": "RT" },
+                       "Mouse": { "Id": "mouse", "Name": "Mouse" }, "MouseSpeed": 7 },
+              "blue": { "Layout": "Arrow keys", "Bindings": null, "Mouse": null, "MouseSpeed": 5 }
+            }
+            """);
+        var data = new ProfileStore(Path.Combine(folder, "profiles.json"), old).Load();
+        Assert.Equal(["Standard", "Blur", "WRC", "F1", "My keys", "Arrow keys"], data.Profiles.Select(p => p.Name));
+        Assert.Equal([Keys.W], data.Profiles[4].Layout.KeysFor(PadControl.B));
+        Assert.Equal(7, data.Profiles[4].MouseSpeed);
+        Assert.Equal(new KeyboardSettings("My keys", Mouse), data.Keyboards["red"]);
+        Assert.Contains(Keys.Up, data.Profiles[5].Layout.KeysFor(PadControl.LeftUp));
+
+        // Both on the same layout: it simply becomes the current profile.
+        File.WriteAllText(old, """{"red":{"Layout":"Racing","Bindings":null,"Mouse":null,"MouseSpeed":5},"blue":{"Layout":"Racing","Bindings":null,"Mouse":null,"MouseSpeed":5}}""");
+        var shared = new ProfileStore(Path.Combine(folder, "profiles.json"), old).Load();
+        Assert.Equal("Racing", shared.Current);
+        Assert.All(shared.Keyboards.Values, k => Assert.Null(k.Profile));
+    });
 
     [Theory]
     [InlineData(0x11, 0, 'W', Keys.W)]

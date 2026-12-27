@@ -98,25 +98,109 @@ public sealed class WindowTests
         window.Close();
     }
 
+    /// <summary>Opens the first (top) or a later drop-down and picks an item, with the mouse.</summary>
+    private static void Pick(Window window, string item, int dropDown = 0)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var box = window.GetVisualDescendants().OfType<ComboBox>().Where(b => b.IsEffectivelyVisible).ElementAt(dropDown);
+        var at = box.TranslatePoint(new Point(20, box.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(box.IsDropDownOpen);
+        if (dropDown == 0) Shot(window, "9-open");
+        var choice = (Control)box.ContainerFromItem(item)!;
+        var root = (TopLevel)choice.GetVisualRoot()!;
+        var spot = choice.TranslatePoint(new Point(10, choice.Bounds.Height / 2), root)!.Value;
+        root.MouseDown(spot, MouseButton.Left);
+        root.MouseUp(spot, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(box.IsDropDownOpen);
+    }
+
+    private Layout LayoutOf(string profile) => _session.Profiles.Single(p => p.Name == profile).Layout;
+
     [AvaloniaFact]
     public void A_key_can_be_changed_with_one_click_and_one_press()
     {
         var window = Open();
         Tap(Red, Keys.Space);
-        Click(window, "Change keys");
+        Click(window, "Edit");
         Click(window, "L");
-        Assert.Contains("Press the new key on Logitech K380.", Texts(window));
+        Assert.Contains("Press the new key on any keyboard.", Texts(window));
         Shot(window, "3-editing");
         Tap(Red, Keys.Z);
-        Assert.Equal([Keys.Z], _session.Players[0]!.Layout.KeysFor(PadControl.B));
-        Click(window, "Second player");
-        Shot(window, "7-second");
-        Click(window, "Racing");
-        Assert.Equal("Racing", _session.Players[0]!.Layout.Name);
-        Click(window, "Done");
-        Assert.Contains("Racing layout", Texts(window));
+        Assert.Equal([Keys.Z], LayoutOf("Standard").KeysFor(PadControl.B));
+        Click(window, "Save and close");
+        Assert.DoesNotContain("Left stick", Texts(window));
         Click(window, "Remove player");
         Assert.Null(_session.Players[0]);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_top_drop_down_switches_everyone_and_a_card_switches_one_player()
+    {
+        var window = Open();
+        Tap(Red, Keys.Space);
+        Tap(Blue, Keys.Space);
+        Pick(window, "Blur");
+        Assert.All(_session.Players.Take(2), p => Assert.Equal("Blur", p!.Profile));
+        Pick(window, "WRC", dropDown: 2);
+        Assert.Equal(["Blur", "WRC"], _session.Players.Take(2).Select(p => p!.Profile));
+        Assert.Contains("Different profiles", Texts(window));
+        Shot(window, "10-different");
+        Pick(window, "Blur"); // the current one again brings everybody back
+        Assert.All(_session.Players.Take(2), p => Assert.Equal("Blur", p!.Profile));
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_new_profile_is_named_by_typing_and_can_be_deleted()
+    {
+        var window = Open();
+        Tap(Red, Keys.Space);
+        Pick(window, "Blur");
+        Pick(window, "+ New profile");
+        Assert.Equal("New profile", _session.Players[0]!.Profile);
+        _session.Key(Blue, Keys.D, true, true); // typing must not add a player
+        window.KeyPressQwerty(PhysicalKey.D, RawInputModifiers.None);
+        window.KeyTextInput("Dirt 5");
+        Shot(window, "11-naming");
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        Texts(window);
+        Assert.Equal("Dirt 5", _session.CurrentProfile);
+        Assert.Null(_session.Players[1]);
+        Tap(Blue, Keys.D); // typing is over
+        Assert.NotNull(_session.Players[1]);
+        Click(window, "Delete");
+        Assert.Contains(_session.Profiles, p => p.Name == "Dirt 5");
+        Click(window, "Really delete?");
+        Assert.DoesNotContain(_session.Profiles, p => p.Name == "Dirt 5");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void A_name_is_kept_by_clicking_save_and_a_taken_name_is_refused()
+    {
+        var window = Open();
+        void Rename(string to)
+        {
+            Click(window, "Edit");
+            var box = window.GetVisualDescendants().OfType<TextBox>().Single(b => b.IsEffectivelyVisible);
+            var at = box.TranslatePoint(new Point(20, 15), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            box.SelectAll();
+            window.KeyTextInput(to);
+            Click(window, "Save and close");
+        }
+        Rename("My game");
+        Assert.Equal("My game", _session.CurrentProfile);
+        Assert.DoesNotContain("Left stick", Texts(window));
+        Rename("wrc");
+        Assert.Equal("My game", _session.CurrentProfile);
+        Assert.Contains("There is already a profile called wrc.", Texts(window));
         window.Close();
     }
 
@@ -130,14 +214,14 @@ public sealed class WindowTests
         Click(window, "Add mouse");
         Assert.Contains("Logitech K380  +  MX Anywhere 3", Texts(window));
         Shot(window, "5-mouse");
-        Click(window, "Change keys");
+        Click(window, "Edit");
         Click(window, "Faster");
         Assert.Contains("Mouse speed 6", Texts(window));
         Click(window, "L"); // the B button
         Shot(window, "6-mouse-editing");
-        window.MouseDown(new Point(500, 660), MouseButton.Left);
-        window.MouseUp(new Point(500, 660), MouseButton.Left);
-        Assert.Equal([Keys.L, Keys.MouseLeft], _session.Players[0]!.Layout.KeysFor(PadControl.B).Order());
+        window.MouseDown(new Point(500, 690), MouseButton.Left);
+        window.MouseUp(new Point(500, 690), MouseButton.Left);
+        Assert.Equal([Keys.L, Keys.MouseLeft], LayoutOf("Standard").KeysFor(PadControl.B).Order());
         window.Close();
     }
 
@@ -153,7 +237,7 @@ public sealed class WindowTests
         Assert.Contains("Press a key on another keyboard first.", Texts(window));
         only.Problem = null;
         Click(window, "Controller-only");
-        Assert.Contains("Standard layout. Controller-only: it can't type.", Texts(window));
+        Assert.Contains("Controller-only: it can't type.", Texts(window));
         Shot(window, "8-only");
         Click(window, "Give back");
         Assert.Contains("Controller-only", Texts(window));

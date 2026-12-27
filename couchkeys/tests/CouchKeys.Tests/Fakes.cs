@@ -26,7 +26,7 @@ internal sealed class FakePad : IVirtualPad
 
 internal sealed class FakeStore : IProfileStore
 {
-    public Dictionary<string, Profile> Saved { get; } = [];
-    public Profile? Load(string id) => Saved.GetValueOrDefault(id);
-    public void Save(string id, Profile profile) => Saved[id] = profile;
+    public SavedData Data { get; private set; } = SavedData.New;
+    public SavedData Load() => Data;
+    public void Save(SavedData data) => Data = data;
 }

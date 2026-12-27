@@ -3,17 +3,10 @@ namespace CouchKeys.Core;
 /// <summary>An immutable set of key-to-control assignments. A key drives one control; a control may have several keys.</summary>
 public sealed class Layout
 {
-    public const string CustomName = "Custom";
-
     private readonly Dictionary<int, PadControl> _bindings;
 
-    public Layout(string name, IEnumerable<KeyValuePair<int, PadControl>> bindings)
-    {
-        Name = name;
-        _bindings = new Dictionary<int, PadControl>(bindings);
-    }
+    public Layout(IEnumerable<KeyValuePair<int, PadControl>> bindings) => _bindings = new Dictionary<int, PadControl>(bindings);
 
-    public string Name { get; }
     public IReadOnlyDictionary<int, PadControl> Bindings => _bindings;
 
     public bool TryGet(int key, out PadControl control) => _bindings.TryGetValue(key, out control);
@@ -29,10 +22,13 @@ public sealed class Layout
     {
         var next = _bindings.Where(b => b.Key != key && (b.Value != control || Keys.IsMouse(b.Key) != Keys.IsMouse(key)))
             .Append(new KeyValuePair<int, PadControl>(key, control));
-        return new Layout(CustomName, next);
+        return new Layout(next);
     }
 
-    public static Layout Standard { get; } = new("Standard", new Dictionary<int, PadControl>
+    public bool SameAs(Layout other) =>
+        _bindings.Count == other._bindings.Count && _bindings.All(b => other.TryGet(b.Key, out var control) && control == b.Value);
+
+    public static Layout Standard { get; } = new(new Dictionary<int, PadControl>
     {
         [Keys.W] = PadControl.LeftUp, [Keys.S] = PadControl.LeftDown,
         [Keys.A] = PadControl.LeftLeft, [Keys.D] = PadControl.LeftRight,
@@ -50,7 +46,32 @@ public sealed class Layout
         [Keys.MouseBack] = PadControl.LB, [Keys.MouseForward] = PadControl.RB,
     });
 
-    public static Layout Arrows { get; } = new("Arrow keys", new Dictionary<int, PadControl>
+    /// <summary>For racing games: the arrow keys drive, and W A S D moves through menus.</summary>
+    public static Layout Driving { get; } = new(new Dictionary<int, PadControl>
+    {
+        [Keys.Up] = PadControl.RT, [Keys.Down] = PadControl.LT,
+        [Keys.Left] = PadControl.LeftLeft, [Keys.Right] = PadControl.LeftRight,
+        [Keys.R] = PadControl.LeftUp, [Keys.F] = PadControl.LeftDown,
+        [Keys.W] = PadControl.DpadUp, [Keys.S] = PadControl.DpadDown,
+        [Keys.A] = PadControl.DpadLeft, [Keys.D] = PadControl.DpadRight,
+        [Keys.Space] = PadControl.A, [Keys.X] = PadControl.B, [Keys.Backspace] = PadControl.B,
+        [Keys.Z] = PadControl.X, [Keys.C] = PadControl.Y,
+        [Keys.Q] = PadControl.LB, [Keys.E] = PadControl.RB,
+        [Keys.I] = PadControl.RightUp, [Keys.K] = PadControl.RightDown,
+        [Keys.J] = PadControl.RightLeft, [Keys.L] = PadControl.RightRight,
+        [Keys.LeftShift] = PadControl.LeftClick, [Keys.V] = PadControl.RightClick,
+        [Keys.Enter] = PadControl.Start, [Keys.Tab] = PadControl.Back, [Keys.Home] = PadControl.Guide,
+        [Keys.MouseLeft] = PadControl.RT, [Keys.MouseRight] = PadControl.LT, [Keys.MouseMiddle] = PadControl.RightClick,
+        [Keys.MouseBack] = PadControl.LB, [Keys.MouseForward] = PadControl.RB,
+    });
+
+    /// <summary>A layout that was built in before profiles existed, for people who were using it.</summary>
+    internal static Layout Old(string name) => name switch
+    {
+        "Arrow keys" => Arrows, "Racing" => Racing, "Second player" => SecondPlayer, _ => Standard,
+    };
+
+    private static Layout Arrows { get; } = new(new Dictionary<int, PadControl>
     {
         [Keys.Up] = PadControl.LeftUp, [Keys.Down] = PadControl.LeftDown,
         [Keys.Left] = PadControl.LeftLeft, [Keys.Right] = PadControl.LeftRight,
@@ -68,7 +89,7 @@ public sealed class Layout
     });
 
     /// <summary>Standard, with W and S as throttle and brake.</summary>
-    public static Layout Racing { get; } = new("Racing", Standard.Bindings
+    private static Layout Racing { get; } = new(Standard.Bindings
         .Where(b => b.Key is not (Keys.W or Keys.S or Keys.Q or Keys.E))
         .Concat(new Dictionary<int, PadControl>
         {
@@ -80,7 +101,7 @@ public sealed class Layout
     /// For a player whose normal key presses also reach the game. It avoids the keys that games usually
     /// give the keyboard player, so those presses do nothing there: I J K L steers, the left hand has the rest.
     /// </summary>
-    public static Layout SecondPlayer { get; } = new("Second player", new Dictionary<int, PadControl>
+    private static Layout SecondPlayer { get; } = new(new Dictionary<int, PadControl>
     {
         [Keys.I] = PadControl.LeftUp, [Keys.K] = PadControl.LeftDown,
         [Keys.J] = PadControl.LeftLeft, [Keys.L] = PadControl.LeftRight,
@@ -96,6 +117,4 @@ public sealed class Layout
         [Keys.MouseLeft] = PadControl.RT, [Keys.MouseRight] = PadControl.LT, [Keys.MouseMiddle] = PadControl.RightClick,
         [Keys.MouseBack] = PadControl.LB, [Keys.MouseForward] = PadControl.RB,
     });
-
-    public static IReadOnlyList<Layout> Presets { get; } = [Standard, Arrows, Racing, SecondPlayer];
 }

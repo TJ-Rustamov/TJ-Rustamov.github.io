@@ -3,12 +3,13 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using CouchKeys.App.Windows;
 using CouchKeys.Core;
 
 namespace CouchKeys.App;
 
-/// <summary>Click a control, press a key. Changes apply and save immediately.</summary>
+/// <summary>Edits one profile: its name and its keys. Click a control, press a key. Changes save immediately.</summary>
 internal sealed class KeyEditor : Border
 {
     private static readonly (string Title, (PadControl Control, string Name)[] Controls)[] Groups =
@@ -26,13 +27,14 @@ internal sealed class KeyEditor : Border
     ];
 
     private readonly Session _session;
-    private readonly TextBlock _title = Look.Label("", 22, weight: FontWeight.Bold);
+    private readonly TextBox _name;
     private readonly TextBlock _hint = Look.Label("", 14, Look.Muted);
-    private readonly Dictionary<PadControl, Button> _keys = [];
-    private readonly Dictionary<string, Button> _presets = [];
     private readonly TextBlock _speed = Look.Label("");
     private readonly Control _speedRow;
-    private PlayerView? _player;
+    private readonly Button _delete;
+    private readonly Dictionary<PadControl, Button> _keys = [];
+    private string? _profile, _problem;
+    private bool _confirmDelete;
 
     public KeyEditor(Session session)
     {
@@ -42,31 +44,26 @@ internal sealed class KeyEditor : Border
         Padding = new Thickness(26, 20);
         IsVisible = false;
 
-        var presets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var preset in Core.Layout.Presets)
+        _name = new TextBox
         {
-            var button = Look.Button(preset.Name, () => Act(p =>
-            {
-                _session.Capture(p.Number, null);
-                _session.UseLayout(p.Number, preset);
-            }));
-            _presets[preset.Name] = button;
-            presets.Children.Add(button);
-        }
+            FontSize = 20, FontWeight = FontWeight.Bold, Width = 300, MaxLength = GameProfile.MaxNameLength,
+            HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(8),
+        };
+        ToolTip.SetTip(_name, "Click to rename this profile.");
+        _name.GotFocus += (_, _) => _session.SetTyping(true);
+        _name.LostFocus += (_, _) => FinishName();
+        _name.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) _name.Text = _profile;
+            if (e.Key is Key.Enter or Key.Escape) StopTyping();
+        };
 
         _speed.VerticalAlignment = VerticalAlignment.Center;
         _speedRow = new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 8,
-            Children =
-            {
-                _speed,
-                Look.Button("Slower", () => Act(p => _session.SetMouseSpeed(p.Number, p.MouseSpeed - 1))),
-                Look.Button("Faster", () => Act(p => _session.SetMouseSpeed(p.Number, p.MouseSpeed + 1))),
-            },
+            Children = { _speed, Look.Button("Slower", () => ChangeSpeed(-1)), Look.Button("Faster", () => ChangeSpeed(1)) },
         };
-        DockPanel.SetDock(_speedRow, Dock.Right);
-        var options = new DockPanel { Children = { _speedRow, presets } };
 
         var groups = new Grid { ColumnDefinitions = new("*,*,*"), RowDefinitions = new("Auto,Auto"), ColumnSpacing = 36, RowSpacing = 18 };
         for (var i = 0; i < Groups.Length; i++)
@@ -77,13 +74,17 @@ internal sealed class KeyEditor : Border
             groups.Children.Add(group);
         }
 
-        var done = Look.Button("Done", Close, primary: true);
-        done.VerticalAlignment = VerticalAlignment.Top;
-        DockPanel.SetDock(done, Dock.Right);
-        var head = new DockPanel { Children = { done, new StackPanel { Spacing = 3, Children = { _title, _hint } } } };
+        _delete = Look.Button("", Delete);
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top,
+            Children = { _delete, Look.Button("Save and close", Close, primary: true) },
+        };
+        DockPanel.SetDock(actions, Dock.Right);
+        var head = new DockPanel { Children = { actions, new StackPanel { Spacing = 6, Children = { _name, _hint } } } };
         Child = new ScrollViewer
         {
-            Content = new StackPanel { Spacing = 18, Children = { head, options, groups } },
+            Content = new StackPanel { Spacing = 18, Children = { head, _speedRow, groups } },
         };
     }
 
@@ -91,52 +92,106 @@ internal sealed class KeyEditor : Border
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (_player is { Capturing: not null, Mouse: not null } player
-            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            _session.Assign(player.Number, Keys.MouseLeft);
+        if (_session.Capturing is not null && SomeoneHasMouse && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            _session.AssignCaptured(Keys.MouseLeft);
     }
 
-    public void Open(PlayerView player)
+    private bool SomeoneHasMouse => _session.Players.Any(p => p?.Mouse is not null);
+
+    public void Open(string profile, bool rename = false)
     {
+        StopTyping();
+        _session.Capture(profile, null);
+        (_profile, _problem, _confirmDelete) = (profile, null, false);
+        _name.Text = profile;
         IsVisible = true;
-        Show(player);
+        Refresh();
+        if (!rename) return;
+        UpdateLayout(); // the box can't take the focus until it has been laid out
+        _name.Focus();
+        _name.SelectAll();
     }
 
     public void Close()
     {
-        Act(p => _session.Capture(p.Number, null));
+        if (_profile is null) return;
+        StopTyping();
+        _session.Capture(_profile, null);
+        // A name that was refused keeps the editor open, so the reason can be read.
+        if (_problem is null) Hide();
+    }
+
+    private void Hide()
+    {
         IsVisible = false;
-        _player = null;
+        _profile = null;
     }
 
-    /// <summary>Follows the player being edited; closes if they were removed.</summary>
-    public void Refresh(IReadOnlyList<PlayerView?> players)
+    /// <summary>Accepts the name that was being typed. Buttons never take the focus, so clicking one needs this.</summary>
+    public void StopTyping()
     {
-        if (_player is null) return;
-        if (players[_player.Number - 1] is { } player && player.Keyboard.Id == _player.Keyboard.Id) Show(player);
-        else { IsVisible = false; _player = null; }
+        if (_name.IsFocused) TopLevel.GetTopLevel(this)?.FocusManager?.ClearFocus();
     }
 
-    private void Show(PlayerView player)
+    public bool IsTypingIn(object? source) => source is Visual visual && (visual == _name || _name.IsVisualAncestorOf(visual));
+
+    /// <summary>Stops waiting for a key, for when the window goes to the back.</summary>
+    public void CancelCapture()
     {
-        _player = player;
-        var accent = Look.Players[player.Number - 1];
-        _title.Text = $"Player {player.Number} keys";
-        _title.Foreground = accent;
-        _hint.Text = player.Capturing is null
-            ? "Pick a layout, or click a key to change it."
-            : $"Press the new key on {player.Keyboard.Name}"
-                + (player.Mouse is null ? "." : ", or click a mouse button over an empty spot here.");
-        _speedRow.IsVisible = player.Mouse is not null;
-        _speed.Text = $"Mouse speed {player.MouseSpeed}";
-        foreach (var (name, button) in _presets) button.Classes.Set("primary", player.Layout.Name == name);
+        if (_profile is not null) _session.Capture(_profile, null);
+    }
+
+    private void FinishName()
+    {
+        _session.SetTyping(false);
+        if (_profile is null) return;
+        var wanted = (_name.Text ?? "").Trim();
+        _problem = wanted == _profile ? null : _session.RenameProfile(_profile, wanted);
+        if (_problem is null) _profile = wanted;
+        _name.Text = _profile;
+        Refresh();
+    }
+
+    private void Delete()
+    {
+        if (_profile is null) return;
+        if (_confirmDelete)
+        {
+            _session.DeleteProfile(_profile);
+            Hide();
+            return;
+        }
+        _confirmDelete = true;
+        Refresh();
+    }
+
+    private void ChangeSpeed(int by)
+    {
+        if (Current is { } profile) _session.SetMouseSpeed(profile.Name, profile.MouseSpeed + by);
+    }
+
+    private GameProfile? Current => _session.Profiles.FirstOrDefault(p => p.Name == _profile);
+
+    public void Refresh()
+    {
+        if (_profile is null || Current is not { } profile) return;
+        var mouse = SomeoneHasMouse;
+        var capturing = _session.Capturing?.Control;
+        if (capturing is not null) _confirmDelete = false;
+        _hint.Text = _problem ?? (capturing is null
+            ? "Click a key to change it. Changes are saved for everyone using this profile."
+            : "Press the new key on any keyboard" + (mouse ? ", or click a mouse button over an empty spot here." : "."));
+        _hint.Foreground = _problem is null ? Look.Muted : Look.Players[1];
+        _delete.Content = _confirmDelete ? "Really delete?" : "Delete";
+        _delete.IsVisible = _session.Profiles.Count > 1;
+        _speedRow.IsVisible = mouse;
+        _speed.Text = $"Mouse speed {profile.MouseSpeed}";
         foreach (var (control, button) in _keys)
         {
-            var names = string.Join("  or  ", player.Layout.KeysFor(control)
-                .Where(k => player.Mouse is not null || !Keys.IsMouse(k)).Select(ScanCodes.Name));
-            var capturing = player.Capturing == control;
-            button.Content = capturing ? "Press a key" : names == "" ? "Not set" : names;
-            button.Classes.Set("primary", capturing);
+            var names = string.Join("  or  ", profile.Layout.KeysFor(control)
+                .Where(k => mouse || !Keys.IsMouse(k)).Select(ScanCodes.Name));
+            button.Content = capturing == control ? "Press a key" : names == "" ? "Not set" : names;
+            button.Classes.Set("primary", capturing == control);
         }
     }
 
@@ -145,8 +200,11 @@ internal sealed class KeyEditor : Border
         var panel = new StackPanel { Spacing = 5, Children = { Look.Label(title, 15, weight: FontWeight.SemiBold) } };
         foreach (var (control, name) in controls)
         {
-            var key = Look.Button("", () => Act(p =>
-                _session.Capture(p.Number, p.Capturing == control ? null : control)));
+            var key = Look.Button("", () =>
+            {
+                _problem = null;
+                if (_profile is not null) _session.Capture(_profile, _session.Capturing?.Control == control ? null : control);
+            });
             key.MinWidth = 128;
             key.Padding = new Thickness(10, 5);
             key.HorizontalContentAlignment = HorizontalAlignment.Center;
@@ -157,10 +215,5 @@ internal sealed class KeyEditor : Border
             panel.Children.Add(new DockPanel { Children = { key, label } });
         }
         return panel;
-    }
-
-    private void Act(Action<PlayerView> action)
-    {
-        if (_player is { } player) action(player);
     }
 }

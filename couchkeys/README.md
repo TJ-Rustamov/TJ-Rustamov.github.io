@@ -6,12 +6,24 @@ Several keyboards and mice on one PC, each one its own Xbox controller. For couc
 2. Open `CouchKeys.exe`. The first time, click **Install driver**.
 3. Each player presses any key on their keyboard. That's it: they have a controller.
 4. Optional: a player who wants a mouse clicks **Add mouse** with that mouse.
-5. Start the game.
+5. Pick the game's profile at the top, then start the game.
 
-Layouts, mice and mouse speed are remembered per keyboard. If a Bluetooth keyboard falls asleep, its controller
+## Profiles
+
+A profile is a named set of keys for one game. The drop-down at the top switches everyone at once; the one on a
+player's card gives just that player something different, until the top one is used again.
+
+- **New:** choose **+ New profile** in a drop-down. It starts as a copy of the profile in use.
+- **Change:** click **Edit**. Click the name to rename it, or a key to replace it. Changes save as you make them.
+- **Delete:** the button is in the editor. Its players move to the profile at the top.
+
+It starts with Standard, Blur, WRC and F1. The last three are the same driving keys, ready to be changed. Profiles are
+kept in `%AppData%\CouchKeys\profiles.json`. Keys set up before profiles existed become profiles of their own.
+
+Mice are remembered per keyboard. If a Bluetooth keyboard falls asleep, its controller
 stays plugged in and the player carries on when it wakes.
 
-## Default keys
+## Keys in the Standard profile
 
 | Controller | Key | Mouse |
 | --- | --- | --- |
@@ -24,8 +36,8 @@ stays plugged in and the player carries on when it wakes.
 | L3 / R3 | Left Shift / V | Middle click (R3) |
 | Start / Back / Xbox | Enter / Backspace / Home | |
 
-**Change keys** has more layouts (arrow keys, racing, second player) and lets you change any key. **Second player** avoids
-the keys that games usually give the keyboard player, which helps when one player's keys also move player 1.
+The driving profiles use the arrow keys instead: ↑ accelerates (RT), ↓ brakes (LT), ← → steer. W A S D is the D-pad,
+Space is A, X or Backspace is B, Z is X, C is Y, Tab is Back.
 
 ## Good to know
 

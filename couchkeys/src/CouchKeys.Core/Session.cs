@@ -14,47 +14,58 @@ public interface IPadFactory
     IVirtualPad Connect();
 }
 
-/// <summary>What is remembered for a keyboard, including the mouse that goes with it.</summary>
-public sealed record Profile(Layout Layout, InputDevice? Mouse = null, int MouseSpeed = MouseStick.DefaultSpeed);
-
-public interface IProfileStore
-{
-    Profile? Load(string keyboardId);
-    void Save(string keyboardId, Profile profile);
-}
-
 /// <summary>A snapshot of one player, safe to read on any thread.</summary>
 public sealed record PlayerView(
-    int Number, InputDevice Keyboard, bool Connected, Layout Layout, PadState State, PadControl? Capturing,
-    InputDevice? Mouse, int MouseSpeed);
+    int Number, InputDevice Keyboard, bool Connected, string Profile, PadState State, InputDevice? Mouse);
 
 /// <summary>
 /// Owns the four player slots. Input arrives on one thread and UI commands on another, so all
 /// state is behind one lock; <see cref="Changed"/> is always raised outside it.
 /// </summary>
-public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
+public sealed class Session : IDisposable
 {
     public const int MaxPlayers = 4; // XInput exposes four controllers
 
-    private sealed class Player(InputDevice keyboard, IVirtualPad pad, Profile profile)
+    private sealed class Player(InputDevice keyboard, IVirtualPad pad, GameProfile profile, InputDevice? mouse)
     {
         public InputDevice Keyboard = keyboard;
         public readonly IVirtualPad Pad = pad;
         public readonly PadMapper Mapper = new(profile.Layout);
         public readonly MouseStick Stick = new();
-        public InputDevice? Mouse = profile.Mouse;
-        public int MouseSpeed = profile.MouseSpeed;
+        public GameProfile Profile = profile;
+        public InputDevice? Mouse = mouse;
         public bool Connected = true;
-        public PadControl? Capturing;
     }
 
+    private readonly IPadFactory _pads;
+    private readonly IProfileStore _store;
     private readonly object _lock = new();
+    private readonly List<GameProfile> _profiles;
+    private readonly Dictionary<string, KeyboardSettings> _keyboards;
+    private string _current;
+    private (string Profile, PadControl Control)? _capturing;
+    private bool _typing;
     private readonly Player?[] _players = new Player?[MaxPlayers];
     private InputDevice? _lastMouse;
     private bool _paused;
     private string? _error;
 
+    public Session(IPadFactory pads, IProfileStore store)
+    {
+        (_pads, _store) = (pads, store);
+        var saved = store.Load();
+        (_profiles, _keyboards, _current) = ([.. saved.Profiles], new(saved.Keyboards), saved.Current);
+    }
+
     public event Action? Changed;
+
+    public IReadOnlyList<GameProfile> Profiles { get { lock (_lock) return [.. _profiles]; } }
+
+    /// <summary>The profile everyone uses unless they picked their own.</summary>
+    public string CurrentProfile { get { lock (_lock) return _current; } }
+
+    /// <summary>The control waiting for a new key, and the profile it is for.</summary>
+    public (string Profile, PadControl Control)? Capturing { get { lock (_lock) return _capturing; } }
 
     public bool Paused { get { lock (_lock) return _paused; } }
 
@@ -69,7 +80,7 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
         {
             lock (_lock)
                 return _players.Select((p, i) => p is null ? null : new PlayerView(
-                    i + 1, p.Keyboard, p.Connected, p.Mapper.Layout, p.Mapper.State, p.Capturing, p.Mouse, p.MouseSpeed)).ToArray();
+                    i + 1, p.Keyboard, p.Connected, p.Profile.Name, p.Mapper.State, p.Mouse)).ToArray();
         }
     }
 
@@ -83,7 +94,14 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
 
     private bool HandleKey(InputDevice keyboard, int key, bool down, bool mayJoin)
     {
+        if (_typing) return false;
         var player = Find(keyboard.Id);
+        // Any keyboard may choose the new key, but not one that is being typed on in another window.
+        if (_capturing is not null && (player is not null || mayJoin))
+        {
+            if (down) Assign(key);
+            return down;
+        }
         if (player is null) return down && mayJoin && Join(keyboard);
 
         var woke = !player.Connected;
@@ -93,13 +111,6 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
 
     private bool Press(Player player, int key, bool down)
     {
-        if (player.Capturing is { } control)
-        {
-            // A left click may be aimed at this app's own buttons, so the editor assigns that one itself.
-            if (!down || key == Keys.MouseLeft) return false;
-            Assign(player, control, key);
-            return true;
-        }
         if (_paused || !player.Mapper.Key(key, down)) return false;
         player.Pad.Submit(player.Mapper.State);
         return true;
@@ -109,9 +120,9 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
     {
         var slot = Array.IndexOf(_players, null);
         if (slot < 0) return false;
-        var profile = store.Load(keyboard.Id) ?? new Profile(Layout.Standard);
-        if (profile.Mouse is { } mouse && OwnerOf(mouse.Id) is not null) profile = profile with { Mouse = null };
-        _players[slot] = new Player(keyboard, pads.Connect(), profile);
+        var settings = SettingsOf(keyboard.Id);
+        var mouse = settings.Mouse is { } known && OwnerOf(known.Id) is null ? known : null;
+        _players[slot] = new Player(keyboard, _pads.Connect(), Profile(settings.Profile ?? _current), mouse);
         _error = null;
         return true;
     }
@@ -122,7 +133,15 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
         lock (_lock)
         {
             if (down) _lastMouse = mouse;
-            changed = Guard(() => OwnerOf(mouse.Id) is { } player && Press(player, button, down));
+            if (_typing) return;
+            changed = Guard(() =>
+            {
+                if (_capturing is null) return OwnerOf(mouse.Id) is { } player && Press(player, button, down);
+                // A left click may be aimed at this app's own buttons, so the editor assigns that one itself.
+                if (!down || button == Keys.MouseLeft || OwnerOf(mouse.Id) is null) return false;
+                Assign(button);
+                return true;
+            });
         }
         if (changed) Changed?.Invoke();
     }
@@ -143,7 +162,7 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
                 if (player?.Mouse is null || _paused) continue;
                 changed |= Guard(() =>
                 {
-                    player.Stick.Tick(seconds, player.MouseSpeed);
+                    player.Stick.Tick(seconds, player.Profile.MouseSpeed);
                     if (!player.Mapper.Mouse(player.Stick.Position)) return false;
                     player.Pad.Submit(player.Mapper.State);
                     return true;
@@ -165,13 +184,6 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
     public void RemoveMouse(int number) => Change(() =>
     {
         if (_players[number - 1] is { } player) SetMouse(player, null);
-    });
-
-    public void SetMouseSpeed(int number, int speed) => Change(() =>
-    {
-        if (_players[number - 1] is not { } player) return;
-        player.MouseSpeed = Math.Clamp(speed, MouseStick.MinSpeed, MouseStick.MaxSpeed);
-        Save(player);
     });
 
     public void MouseLost(string id) => Change(() =>
@@ -205,23 +217,98 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
         foreach (var player in _players) if (player is not null) Release(player);
     });
 
-    public void UseLayout(int number, Layout layout) => Change(() =>
+    /// <summary>Switches every player, and everyone who joins later, to a profile.</summary>
+    public void UseForEveryone(string name) => Change(() =>
     {
-        if (_players[number - 1] is { } player) SetLayout(player, layout);
+        _current = Profile(name).Name;
+        foreach (var (id, settings) in _keyboards.ToArray()) _keyboards[id] = settings with { Profile = null };
+        foreach (var player in _players) if (player is not null) Use(player, Profile(_current));
+        Save();
     });
 
-    /// <summary>The next key on this player's keyboard is assigned to <paramref name="control"/>. Null cancels.</summary>
-    public void Capture(int number, PadControl? control) => Change(() =>
+    /// <summary>Gives one player their own choice of profile, until <see cref="UseForEveryone"/>.</summary>
+    public void UseFor(int number, string name) => Change(() =>
     {
         if (_players[number - 1] is not { } player) return;
-        player.Capturing = control;
-        Release(player);
+        var profile = Profile(name);
+        var id = player.Keyboard.Id;
+        _keyboards[id] = SettingsOf(id) with { Profile = profile.Name == _current ? null : profile.Name };
+        Use(player, profile);
+        Save();
+    });
+
+    /// <summary>Adds a copy of a profile.</summary>
+    /// <returns>Its name.</returns>
+    public string AddProfile(string copyFrom)
+    {
+        var name = "";
+        Change(() =>
+        {
+            name = Names.Unique("New profile", _profiles.Select(p => p.Name));
+            _profiles.Add(Profile(copyFrom) with { Name = name });
+            Save();
+        });
+        return name;
+    }
+
+    /// <returns>Why the name can't be used, or null when it was changed.</returns>
+    public string? RenameProfile(string name, string newName)
+    {
+        newName = newName.Trim();
+        if (newName == "") return "A profile needs a name.";
+        if (newName.Length > GameProfile.MaxNameLength) return $"Use at most {GameProfile.MaxNameLength} characters.";
+        string? problem = null;
+        Change(() =>
+        {
+            if (_profiles.Any(p => p.Name != name && string.Equals(p.Name, newName, StringComparison.OrdinalIgnoreCase)))
+            {
+                problem = $"There is already a profile called {newName}.";
+                return;
+            }
+            var profile = Profile(name);
+            if (profile.Name != name) return;
+            foreach (var (id, settings) in _keyboards.ToArray())
+                if (settings.Profile == name) _keyboards[id] = settings with { Profile = newName };
+            if (_current == name) _current = newName;
+            if (_capturing is { } capture && capture.Profile == name) _capturing = (newName, capture.Control);
+            Replace(profile, profile with { Name = newName });
+        });
+        return problem;
+    }
+
+    /// <summary>Deletes a profile. Its players move to the current one. The last profile stays.</summary>
+    public void DeleteProfile(string name) => Change(() =>
+    {
+        if (_profiles.Count < 2 || _profiles.RemoveAll(p => p.Name == name) == 0) return;
+        _capturing = null;
+        if (_current == name) _current = _profiles[0].Name;
+        foreach (var (id, settings) in _keyboards.ToArray())
+            if (settings.Profile == name) _keyboards[id] = settings with { Profile = null };
+        foreach (var player in _players) if (player?.Profile.Name == name) Use(player, Profile(_current));
+        Save();
+    });
+
+    public void SetMouseSpeed(string name, int speed) => Change(() =>
+    {
+        var profile = Profile(name);
+        Replace(profile, profile with { MouseSpeed = Math.Clamp(speed, MouseStick.MinSpeed, MouseStick.MaxSpeed) });
+    });
+
+    /// <summary>The next key pressed on any keyboard is assigned to a control. Null cancels.</summary>
+    public void Capture(string profile, PadControl? control) => Change(() =>
+    {
+        _capturing = control is { } wanted ? (profile, wanted) : null;
+        foreach (var player in _players) if (player is not null) Release(player);
     });
 
     /// <summary>Finishes a capture with a key chosen in the editor.</summary>
-    public void Assign(int number, int key) => Change(() =>
+    public void AssignCaptured(int key) => Change(() => Assign(key));
+
+    /// <summary>While someone types a name, keys are only text: they move nothing and nobody joins.</summary>
+    public void SetTyping(bool typing) => Change(() =>
     {
-        if (_players[number - 1] is { Capturing: { } control } player) Assign(player, control, key);
+        _typing = typing;
+        foreach (var player in _players) if (player is not null) Release(player);
     });
 
     public void Dispose()
@@ -241,33 +328,48 @@ public sealed class Session(IPadFactory pads, IProfileStore store) : IDisposable
 
     private Player? OwnerOf(string mouseId) => _players.FirstOrDefault(p => p?.Mouse?.Id == mouseId);
 
-    private void Assign(Player player, PadControl control, int key)
+    /// <summary>The named profile, or the first one if it no longer exists.</summary>
+    private GameProfile Profile(string name) => _profiles.Find(p => p.Name == name) ?? _profiles[0];
+
+    private KeyboardSettings SettingsOf(string id) => _keyboards.GetValueOrDefault(id) ?? new KeyboardSettings();
+
+    private void Assign(int key)
     {
-        player.Capturing = null;
-        SetLayout(player, player.Mapper.Layout.Rebind(control, key));
+        if (_capturing is not { } capture) return;
+        _capturing = null;
+        var profile = Profile(capture.Profile);
+        Replace(profile, profile with { Layout = profile.Layout.Rebind(capture.Control, key) });
+    }
+
+    private void Replace(GameProfile old, GameProfile updated)
+    {
+        _profiles[_profiles.IndexOf(old)] = updated;
+        foreach (var player in _players) if (player?.Profile == old) Use(player, updated);
+        Save();
+    }
+
+    private static void Use(Player player, GameProfile profile)
+    {
+        player.Profile = profile;
+        player.Stick.Reset();
+        player.Mapper.UseLayout(profile.Layout);
+        player.Pad.Submit(player.Mapper.State);
     }
 
     private void SetMouse(Player player, InputDevice? mouse)
     {
         Release(player);
         player.Mouse = mouse;
-        Save(player);
+        _keyboards[player.Keyboard.Id] = SettingsOf(player.Keyboard.Id) with { Mouse = mouse };
+        Save();
     }
 
-    private void Save(Player player) =>
-        store.Save(player.Keyboard.Id, new Profile(player.Mapper.Layout, player.Mouse, player.MouseSpeed));
+    private void Save() => _store.Save(new SavedData(_current, [.. _profiles], new Dictionary<string, KeyboardSettings>(_keyboards)));
 
     private static void Release(Player player)
     {
         player.Stick.Reset();
         if (player.Mapper.Clear()) player.Pad.Submit(player.Mapper.State);
-    }
-
-    private void SetLayout(Player player, Layout layout)
-    {
-        player.Mapper.UseLayout(layout);
-        player.Pad.Submit(player.Mapper.State);
-        Save(player);
     }
 
     private void Change(Action action)

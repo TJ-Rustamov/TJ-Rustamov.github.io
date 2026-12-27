@@ -47,10 +47,10 @@ public sealed class CouchKeysApp : Application
     [SupportedOSPlatform("windows")]
     private static void Start(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        var settings = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CouchKeys", "keyboards.json");
+        var folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CouchKeys");
         var pads = new ViGEmPads();
-        var session = new Session(pads, new ProfileStore(settings));
+        var session = new Session(pads, new ProfileStore(Path.Combine(folder, "profiles.json"), oldPath: Path.Combine(folder, "keyboards.json")));
         var listener = new InputListener(session);
         var taken = new TakenKeyboards(session, listener);
         var popups = new ShortcutPopups();

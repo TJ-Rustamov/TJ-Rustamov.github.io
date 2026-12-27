@@ -15,6 +15,7 @@ public sealed class MainWindow : Window
     private readonly Func<Task> _installDriver;
     private readonly PlayerCard[] _cards;
     private readonly KeyEditor _editor;
+    private readonly ProfilePicker _profile;
     private readonly IControllerOnly? _controllerOnly;
     private readonly Border _banner;
     private readonly TextBlock _bannerText = Look.Label("", 15, Look.Room, FontWeight.SemiBold);
@@ -33,8 +34,8 @@ public sealed class MainWindow : Window
 
         Title = "CouchKeys";
         Width = 1040;
-        Height = 760;
-        MinWidth = 860;
+        Height = 800;
+        MinWidth = 940;
         MinHeight = 600;
         Background = Look.Room;
 
@@ -43,9 +44,26 @@ public sealed class MainWindow : Window
         ToolTip.SetTip(_hide, "Use this when the game treats a player's keys as someone else's.");
         var block = new CheckBox { Content = "Block Windows key while playing", IsChecked = true, Focusable = false, Foreground = Look.Muted };
         block.IsCheckedChanged += (_, _) => BlockWindowsKeyChanged?.Invoke(block.IsChecked == true);
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { block, _hide, _pause } };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { _hide, _pause } };
         DockPanel.SetDock(tools, Dock.Right);
-        var header = new DockPanel { Children = { tools, Look.Label("CouchKeys", 26, weight: FontWeight.Bold) } };
+        _profile = new ProfilePicker(200, ChooseForEveryone, () => CreateProfile(null)) { PlaceholderText = "Different profiles" };
+        ToolTip.SetTip(_profile, "The game you are playing. This changes everybody's keys.");
+        var profileLabel = Look.Label("Profile", 14, Look.Muted);
+        profileLabel.VerticalAlignment = VerticalAlignment.Center;
+        var name = Look.Label("CouchKeys", 26, weight: FontWeight.Bold);
+        name.Margin = new Thickness(0, 0, 18, 0);
+        var header = new DockPanel
+        {
+            Children =
+            {
+                tools,
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 10,
+                    Children = { name, profileLabel, _profile, Look.Button("Edit", () => _editor!.Open(_session.CurrentProfile)) },
+                },
+            },
+        };
 
         _install = new Button { Content = "Install driver" };
         _install.Click += async (_, _) => await Install();
@@ -62,7 +80,7 @@ public sealed class MainWindow : Window
         for (var i = 0; i < _cards.Length; i++)
         {
             var index = i;
-            _cards[i] = new PlayerCard(i + 1, () => Edit(index), () => ToggleMouse(index + 1),
+            _cards[i] = new PlayerCard(i + 1, choice => _session.UseFor(index + 1, choice), () => CreateProfile(index + 1), () => Edit(index), () => ToggleMouse(index + 1),
                 async () => await ToggleControllerOnly(index), () => _session.Remove(index + 1));
             Grid.SetColumn(_cards[i], i % 2);
             Grid.SetRow(_cards[i], i / 2);
@@ -77,7 +95,11 @@ public sealed class MainWindow : Window
             "click Controller-only on their card. No such button there? Set the game to windowed and use Hide keys from game.", 13, Look.Muted);
 
         var root = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 16, Margin = new Thickness(28, 22) };
-        Control[] rows = [header, _banner, grid, tip];
+        DockPanel.SetDock(block, Dock.Right);
+        block.VerticalAlignment = VerticalAlignment.Top;
+        tip.Margin = new Thickness(0, 6, 24, 0);
+        var footer = new DockPanel { Children = { block, tip } };
+        Control[] rows = [header, _banner, grid, footer];
         for (var i = 0; i < rows.Length; i++)
         {
             Grid.SetRow(rows[i], i);
@@ -88,6 +110,15 @@ public sealed class MainWindow : Window
         // Players press keys while this window is in front; none of them should click buttons or scroll.
         AddHandler(KeyDownEvent, Swallow, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, Swallow, RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (!_editor.IsTypingIn(e.Source)) _editor.StopTyping();
+        }, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) =>
+        {
+            _editor.StopTyping();
+            _editor.CancelCapture();
+        };
         _session.Changed += QueueRefresh;
         if (_controllerOnly is not null) _controllerOnly.Changed += QueueRefresh;
         Closed += (_, _) =>
@@ -102,12 +133,29 @@ public sealed class MainWindow : Window
     public event Action? DriverBecameReady;
     public event Action<bool>? BlockWindowsKeyChanged;
 
-    private static void Swallow(object? sender, KeyEventArgs e) =>
-        e.Handled = !(e.Key == Key.F4 && e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+    private void Swallow(object? sender, KeyEventArgs e) =>
+        e.Handled = !(e.Key == Key.F4 && e.KeyModifiers.HasFlag(KeyModifiers.Alt)) && !_editor.IsTypingIn(e.Source);
 
     private void Edit(int index)
     {
-        if (_session.Players[index] is { } player) _editor.Open(player);
+        if (_session.Players[index] is { } player) _editor.Open(player.Profile);
+    }
+
+    private void ChooseForEveryone(string name)
+    {
+        _session.UseForEveryone(name);
+        if (_editor.IsVisible) _editor.Open(name);
+    }
+
+    /// <summary>Copies the profile in use, puts the player (or everyone) on the copy, and asks for its name.</summary>
+    private void CreateProfile(int? number)
+    {
+        var from = number is { } n && _session.Players[n - 1] is { } player ? player.Profile : _session.CurrentProfile;
+        var name = _session.AddProfile(from);
+        if (number is { } only) _session.UseFor(only, name);
+        else _session.UseForEveryone(name);
+        // After the drop-down has closed, or it would take the focus back from the name.
+        Dispatcher.UIThread.Post(() => _editor.Open(name, rename: true), DispatcherPriority.Background);
     }
 
     private async Task ToggleControllerOnly(int index)
@@ -178,11 +226,14 @@ public sealed class MainWindow : Window
     private void Refresh()
     {
         var players = _session.Players;
+        var profiles = _session.Profiles;
+        var current = _session.CurrentProfile;
+        _profile.Show(profiles, players.All(p => p is null || p.Profile == current) ? current : null);
         var next = DriverReady ? Array.FindIndex(players.ToArray(), p => p is null) : -1;
         for (var i = 0; i < _cards.Length; i++) _cards[i].Show(players[i], i == next,
             players[i] is { } player && _controllerOnly is not null
-                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable);
-        _editor.Refresh(players);
+                ? _controllerOnly.StateOf(player.Keyboard.Id) : ControllerOnlyState.Unavailable, profiles);
+        _editor.Refresh();
 
         var paused = _session.Paused;
         _pause.Content = paused ? "Resume" : "Pause controllers";
